@@ -1764,59 +1764,64 @@ class App
 
         $input = '';
         $error = '';
+        $needsRedraw = true;
 
         // Enable cursor for text input
         showCursor();
 
         while (true) {
-            // Draw box
-            drawBox($startRow, $startCol, $boxW, $boxH, 'Write Value', YELLOW . BOLD);
+            if ($needsRedraw) {
+                // Draw box
+                drawBox($startRow, $startCol, $boxW, $boxH, 'Write Value', YELLOW . BOLD);
 
-            // Clear inner area
-            for ($i = 0; $i < $boxH - 2; $i++) {
-                moveTo($startRow + 1 + $i, $startCol + 2);
-                echo str_repeat(' ', $inner);
+                // Clear inner area
+                for ($i = 0; $i < $boxH - 2; $i++) {
+                    moveTo($startRow + 1 + $i, $startCol + 2);
+                    echo str_repeat(' ', $inner);
+                }
+
+                $r = $startRow + 1;
+
+                // Element name
+                moveTo($r, $startCol + 2);
+                echo FG_LABEL . 'Element: ' . RESET . WHITE . BOLD . $name . RESET;
+                $r++;
+
+                // Current value
+                moveTo($r, $startCol + 2);
+                echo FG_LABEL . 'Current: ' . RESET . FG_LIVE . ($currentVal !== '' ? $currentVal : GRAY . ITALIC . 'n/a') . RESET;
+                $r++;
+
+                // Separator
+                moveTo($r, $startCol + 2);
+                echo FG_BOX . str_repeat('─', $inner) . RESET;
+                $r++;
+
+                // Input prompt
+                moveTo($r, $startCol + 2);
+                echo WHITE . BOLD . 'New value: ' . RESET . CYAN . $input . RESET;
+                // Clear rest of line after input
+                $inputVisLen = 11 + mb_strlen($input);
+                echo str_repeat(' ', max(0, $inner - $inputVisLen));
+                $r++;
+
+                // Error message (if any)
+                moveTo($r, $startCol + 2);
+                if ($error !== '') {
+                    echo RED . $error . RESET;
+                    echo str_repeat(' ', max(0, $inner - mb_strlen(preg_replace('/\033\[[0-9;]*m/', '', $error))));
+                } else {
+                    echo str_repeat(' ', $inner);
+                }
+                $r += 2;
+
+                // Key hints
+                moveTo($r, $startCol + 2);
+                echo BOLD . WHITE . '↵' . RESET . GRAY . ' send    '
+                   . BOLD . WHITE . 'Esc' . RESET . GRAY . ' cancel' . RESET;
+
+                $needsRedraw = false;
             }
-
-            $r = $startRow + 1;
-
-            // Element name
-            moveTo($r, $startCol + 2);
-            echo FG_LABEL . 'Element: ' . RESET . WHITE . BOLD . $name . RESET;
-            $r++;
-
-            // Current value
-            moveTo($r, $startCol + 2);
-            echo FG_LABEL . 'Current: ' . RESET . FG_LIVE . ($currentVal !== '' ? $currentVal : GRAY . ITALIC . 'n/a') . RESET;
-            $r++;
-
-            // Separator
-            moveTo($r, $startCol + 2);
-            echo FG_BOX . str_repeat('─', $inner) . RESET;
-            $r++;
-
-            // Input prompt
-            moveTo($r, $startCol + 2);
-            echo WHITE . BOLD . 'New value: ' . RESET . CYAN . $input . RESET;
-            // Clear rest of line after input
-            $inputVisLen = 11 + mb_strlen($input);
-            echo str_repeat(' ', max(0, $inner - $inputVisLen));
-            $r++;
-
-            // Error message (if any)
-            moveTo($r, $startCol + 2);
-            if ($error !== '') {
-                echo RED . $error . RESET;
-                echo str_repeat(' ', max(0, $inner - mb_strlen(preg_replace('/\033\[[0-9;]*m/', '', $error))));
-            } else {
-                echo str_repeat(' ', $inner);
-            }
-            $r += 2;
-
-            // Key hints
-            moveTo($r, $startCol + 2);
-            echo BOLD . WHITE . '↵' . RESET . GRAY . ' send    '
-               . BOLD . WHITE . 'Esc' . RESET . GRAY . ' cancel' . RESET;
 
             // Position cursor at end of input
             moveTo($startRow + 4, $startCol + 2 + 11 + mb_strlen($input));
@@ -1863,6 +1868,7 @@ class App
             if ($c === "\n" || $c === "\r") {
                 if ($input === '') {
                     $error = 'Value cannot be empty.';
+                    $needsRedraw = true;
                     continue;
                 }
                 // Parse the input value
@@ -1887,6 +1893,7 @@ class App
                     $input = mb_substr($input, 0, -1);
                 }
                 $error = '';
+                $needsRedraw = true;
                 continue;
             }
 
@@ -1894,6 +1901,7 @@ class App
             if (ord($c) >= 32 && ord($c) < 127) {
                 $input .= $c;
                 $error = '';
+                $needsRedraw = true;
             }
         }
     }
