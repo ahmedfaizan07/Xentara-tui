@@ -1154,6 +1154,33 @@ function termSize(): array
     return [$cols, $rows];
 }
 
+function isLocalhost(string $host): bool {
+    return in_array(strtolower(trim($host)), ['localhost', '127.0.0.1', '::1'], true);
+}
+
+function findXentaraLicenceDir(): ?string {
+    $home = getenv('HOME') ?: '/root';
+    $dirs = [
+        $home . '/.local/share/xentara/licence',
+        '/usr/local/share/xentara/licence',
+        '/usr/share/xentara/licence',
+    ];
+    foreach ($dirs as $dir) {
+        if (is_dir($dir)) {
+            $files = array_filter(scandir($dir), fn($f) => !in_array($f, ['.', '..'], true));
+            if (!empty($files)) return $dir;
+        }
+    }
+    return null;
+}
+
+function getXentaraNodeId(): ?string {
+    $bin = '/usr/bin/xentara-licence-id';
+    if (!is_executable($bin)) return null;
+    $out = trim((string)shell_exec(escapeshellcmd($bin) . ' 2>/dev/null'));
+    return $out !== '' ? $out : null;
+}
+
 function clearScreen(): void { echo ESC . "[2J" . ESC . "[H"; }  // clear screen + cursor home
 function moveTo(int $row, int $col): void { echo ESC . "[{$row};{$col}H"; } // move cursor to row,col
 function hideCursor(): void { echo ESC . "[?25l"; } // hide blinking cursor during drawing
@@ -2309,6 +2336,27 @@ $ws->setDebug($debug);
 $ws->onStatus(function (string $msg) {
     echo GRAY . "  ▸ " . $msg . RESET . "\n";
 });
+
+// Licence check (localhost only)
+if (isLocalhost($host)) {
+    $licDir = findXentaraLicenceDir();
+    if ($licDir === null) {
+        echo YELLOW . BOLD . "\n⚠  No Xentara licence found.\n" . RESET;
+        echo GRAY . "  Searched:\n";
+        echo "    ~/.local/share/xentara/licence\n";
+        echo "    /usr/local/share/xentara/licence\n";
+        echo "    /usr/share/xentara/licence\n" . RESET;
+        $nodeId = getXentaraNodeId();
+        if ($nodeId !== null) {
+            echo "\n" . CYAN . "  Get a free trial licence at:\n";
+            echo BOLD . "  https://try.xentara.io/?id={$nodeId}" . RESET . "\n\n";
+        } else {
+            echo "\n" . CYAN . "  Get a free trial licence at: " . BOLD . "https://try.xentara.io" . RESET . "\n";
+            echo GRAY . "  (Could not read node ID — /usr/bin/xentara-licence-id not found)\n" . RESET . "\n";
+        }
+        exit(1);
+    }
+}
 
 try {
     $ws->connect($host, $port, $user, $pass);
