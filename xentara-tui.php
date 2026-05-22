@@ -2349,7 +2349,7 @@ if (isLocalhost($host)) {
         $nodeId = getXentaraNodeId();
         if ($nodeId !== null) {
             echo "\n" . CYAN . "  Get a free trial licence at:\n";
-            echo BOLD . "  https://try.xentara.io/?id={$nodeId}" . RESET . "\n\n";
+            echo BOLD . "  https://try.xentara.io/?id=" . rawurlencode($nodeId) . RESET . "\n\n";
         } else {
             echo "\n" . CYAN . "  Get a free trial licence at: " . BOLD . "https://try.xentara.io" . RESET . "\n";
             echo GRAY . "  (Could not read node ID — /usr/bin/xentara-licence-id not found)\n" . RESET . "\n";
