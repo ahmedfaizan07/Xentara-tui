@@ -157,6 +157,19 @@ printf '#!/usr/bin/env bash\nexec php "/usr/local/share/xentara-tui/xentara-tui.
 sudo chmod +x /usr/local/bin/xentara-tui
 ```
 
+### Upgrading from an Older Version
+
+If you installed before the MCP server existed, your `xentara-tui` command still works exactly as before and won't suddenly break — older versions were a single self-contained file with no dependency on anything else. It just won't have any of the newer fixes, and there's no MCP server to enable yet.
+
+**Installed via `install.sh`:** just re-run it — safe to do any time, re-running never touches your saved config (`~/.config/xentara-tui/config.json`):
+```bash
+git pull   # or re-clone if you don't have a checkout anymore
+./install.sh                 # add --with-mcp or --with-mcp-http if you also want the MCP server now
+```
+This replaces the old single-file install with the current layout (a small launcher plus `~/.local/share/xentara-tui/`, described above) automatically — nothing to do by hand.
+
+**Installed manually (not via `install.sh`):** the manual steps changed — this version needs `src/XentaraClient.php` copied alongside `xentara-tui.php`, not just the one file like before. Re-do the [Manual Install](#manual-install) steps above as currently written, rather than repeating whatever you copied last time.
+
 ---
 
 ## Usage
