@@ -21,6 +21,24 @@ else
 fi
 section() { echo ""; echo "${C}${B}$*${R}"; echo ""; }
 
+# Prints just the "mcpServers" entry, plus where it goes. A config file almost
+# always exists already (Claude Desktop writes its own settings there), so a
+# complete { ... } document gets pasted inside the existing one: { { ... } }.
+# Args: the lines inside the "xentara" object.
+mcp_servers_snippet() {
+    echo ""
+    echo "  Paste this right after the file's first \"{\" (not inside it as a second { }),"
+    echo "  keeping the comma at the end. If the file already has \"mcpServers\", add only"
+    echo "  the \"xentara\": { ... } part inside it. New/empty file: wrap it in { } and drop that comma."
+    echo ""
+    echo "    \"mcpServers\": {"
+    echo "      \"xentara\": {"
+    local line
+    for line in "$@"; do echo "        ${line}"; done
+    echo "      }"
+    echo "    },"
+}
+
 # ── Find the HTTP service (user unit first, then system-wide) ────────────────
 UNIT_FILE=""; SCTL=()
 if [[ -f "${HOME}/.config/systemd/user/xentara-mcp.service" ]]; then
@@ -95,17 +113,11 @@ if [[ -n "$UNIT_FILE" ]]; then
   Needs Node.js on that machine; no PHP/Composer.
 EOF
 
-    section "Any OS + Claude Desktop, manual — add to claude_desktop_config.json (needs Node.js):"
-    cat << EOF
-    {
-      "mcpServers": {
-        "xentara": {
-          "command": "npx",
-          "args": ["mcp-remote@latest", "${URL}", "--allow-http", "--transport", "http-only"]
-        }
-      }
-    }
-EOF
+    section "Any OS + Claude Desktop, manual — edit claude_desktop_config.json (needs Node.js):"
+    echo "  (Windows: %APPDATA%\\Claude\\claude_desktop_config.json"
+    echo "   macOS:   ~/Library/Application Support/Claude/claude_desktop_config.json)"
+    mcp_servers_snippet "\"command\": \"npx\"," \
+        "\"args\": [\"mcp-remote@latest\", \"${URL}\", \"--allow-http\", \"--transport\", \"http-only\"]"
 
     section "Claude Code on another machine (no bridge needed):"
     echo "  claude mcp add --transport http xentara ${URL}"
@@ -134,15 +146,11 @@ cat << EOF
   Claude Code:  claude mcp add xentara php ${SERVER_PHP}
 
   Claude Desktop / .mcp.json:
-    {
-      "mcpServers": {
-        "xentara": {
-          "command": "php",
-          "args": ["${SERVER_PHP}"],
-          "env": { "XENTARA_MCP_ALLOW_WRITE": "0" }
-        }
-      }
-    }
+EOF
+mcp_servers_snippet "\"command\": \"php\"," \
+    "\"args\": [\"${SERVER_PHP}\"]," \
+    "\"env\": { \"XENTARA_MCP_ALLOW_WRITE\": \"0\" }"
+cat << EOF
 
   Credentials: XENTARA_HOST / XENTARA_PORT / XENTARA_USER / XENTARA_PASS env vars,
   falling back to the saved xentara-tui config (~/.config/xentara-tui/config.json).

@@ -169,7 +169,7 @@ Already have this repo cloned instead (e.g. you have Git for Windows installed)?
 
 It relocates npm's cache/global-install directory out of `AppData` before installing anything (sidesteps the AV issue rather than reacting to it), installs `mcp-remote` pinned to a known-good version (not `@latest`), and safely merges the `xentara` entry into your existing config (backing up the original first) using the resolved absolute path — no PATH-visibility guesswork. Then just fully quit and reopen Claude Desktop.
 
-**Manual setup**, if you'd rather not run the script:
+**Manual setup**, if you'd rather not run the script. The example below is a *whole file*. Claude Desktop usually already has its own settings in this file, so don't paste the example inside them, which gives `{ {` and invalid JSON. Instead add only the `"mcpServers": { ... },` part directly after the file's first `{`, or just the `"xentara"` entry if `"mcpServers"` already exists:
 
 ```json
 {
