@@ -23,7 +23,7 @@ function resolveXentaraCredentials(): array
 {
     $cfg = loadConfig();
     $host = getenv('XENTARA_HOST') ?: ($cfg['host'] ?? 'localhost');
-    $port = (int)(getenv('XENTARA_PORT') ?: ($cfg['port'] ?? 8080));
+    $port = (int)(getenv('XENTARA_PORT') ?: ($cfg['port'] ?? 19670));
     $user = getenv('XENTARA_USER') ?: ($cfg['user'] ?? 'xentara');
     $passEnv = getenv('XENTARA_PASS');
     $pass = ($passEnv !== false && $passEnv !== '') ? $passEnv : ($cfg['pass'] ?? null);

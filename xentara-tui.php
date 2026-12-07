@@ -105,13 +105,13 @@ $saved = loadConfig();
 if ($hasCliFlags) {
     // CLI flags override saved config
     $host = $opts['host'] ?? $saved['host'] ?? 'localhost';
-    $port = (int)($opts['port'] ?? $saved['port'] ?? 8080);
+    $port = (int)($opts['port'] ?? $saved['port'] ?? 19670);
     $user = $opts['user'] ?? $saved['user'] ?? 'xentara';
     $pass = $opts['pass'] ?? $saved['pass'] ?? null;
 } elseif (!empty($saved)) {
     // Use saved config
     $host = $saved['host'] ?? 'localhost';
-    $port = (int)($saved['port'] ?? 8080);
+    $port = (int)($saved['port'] ?? 19670);
     $user = $saved['user'] ?? 'xentara';
     $pass = $saved['pass'] ?? null;
     echo "\033[36mUsing saved config: \033[97m{$user}@{$host}:{$port}\033[0m\n";
@@ -120,7 +120,7 @@ if ($hasCliFlags) {
     echo "\033[1;36m── Xentara TUI Setup ──\033[0m\n";
     echo "No saved configuration found. Enter connection details:\n\n";
     $host = promptInput('  Host', 'localhost');
-    $port = (int)promptInput('  Port', '8080');
+    $port = (int)promptInput('  Port', '19670');
     $user = promptInput('  Username', 'xentara');
     $pass = promptPassword('  Password');
     echo "\n";

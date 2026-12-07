@@ -243,12 +243,12 @@ On the first run, you'll be prompted for connection details:
 No saved configuration found. Enter connection details:
 
   Host [localhost]: 192.168.1.100
-  Port [8080]: 8443
+  Port [19670]:
   Username [xentara]: admin
   Password: ********
 
 Config saved to /home/user/.config/xentara-tui/config.json
-Connecting to wss://192.168.1.100:8443 as admin...
+Connecting to wss://192.168.1.100:19670 as admin...
 Connected!
 ```
 
@@ -278,7 +278,7 @@ xentara-tui --debug
 | Flag              | Description                                   | Default      |
 |-------------------|-----------------------------------------------|--------------|
 | `--host <host>`   | Xentara server hostname or IP                 | `localhost`  |
-| `--port <port>`   | WebSocket API port                            | `8080`       |
+| `--port <port>`   | WebSocket API port                            | `19670`      |
 | `--user <user>`   | Authentication username                       | `xentara`    |
 | `--pass <pass>`   | Authentication password                       | *(prompted)* |
 | `--debug`         | Write debug log to `/tmp/xentara-debug.log`   | off          |
@@ -307,7 +307,7 @@ Config is stored at `~/.config/xentara-tui/config.json` with permissions `0600` 
 ```json
 {
     "host": "localhost",
-    "port": 8080,
+    "port": 19670,
     "user": "xentara",
     "pass": "your-password"
 }
@@ -464,8 +464,8 @@ Connection failed: TCP connect failed: Connection refused (111)
 ```
 
 - Verify Xentara is running and the WebSocket API is enabled
-- Check host and port: `curl -k https://localhost:8080/api/ws`
-- Check firewall: `sudo ufw allow 8080/tcp`
+- Check host and port: `curl -k https://localhost:19670/api/ws`
+- Check firewall: `sudo ufw allow 19670/tcp`
 
 ### SSL Errors
 
