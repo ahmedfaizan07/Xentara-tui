@@ -114,8 +114,10 @@ if [[ -n "$UNIT_FILE" ]]; then
 EOF
 
     section "Any OS + Claude Desktop, manual — edit claude_desktop_config.json (needs Node.js):"
-    echo "  (Windows: %APPDATA%\\Claude\\claude_desktop_config.json"
-    echo "   macOS:   ~/Library/Application Support/Claude/claude_desktop_config.json)"
+    echo "  Find the file: Claude Desktop > Settings > Extensions > Manage opens its folder."
+    echo "  (Windows, newer versions: %LOCALAPPDATA%\\Claude-Data\\claude_<id>\\  older: %APPDATA%\\Claude\\"
+    echo "   macOS: ~/Library/Application Support/Claude/)"
+    echo "  Quit Claude Desktop before editing it: it rewrites this file while running."
     mcp_servers_snippet "\"command\": \"npx\"," \
         "\"args\": [\"mcp-remote@latest\", \"${URL}\", \"--allow-http\", \"--transport\", \"http-only\"]"
 

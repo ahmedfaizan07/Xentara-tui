@@ -35,6 +35,11 @@
 .PARAMETER InstallDir
     Where to relocate npm's cache and global-install prefix, out of AppData.
 
+.PARAMETER ConfigPath
+    Full path to claude_desktop_config.json. Normally found automatically;
+    pass it if the script picks the wrong file. In Claude Desktop,
+    Settings > Extensions > Manage opens the folder that contains it.
+
 .EXAMPLE
     .\setup-windows-client.ps1 -ServerUrl "http://your-xentara-host.local:8090/mcp"
 
@@ -52,7 +57,9 @@ param(
 
     [string]$McpRemoteVersion = "0.8.6",
 
-    [string]$InstallDir = "C:\devtools"
+    [string]$InstallDir = "C:\devtools",
+
+    [string]$ConfigPath
 )
 
 $ErrorActionPreference = "Stop"
@@ -109,13 +116,53 @@ if (-not (Test-Path $mcpRemoteCmd)) {
 }
 Write-Ok "mcp-remote installed: $mcpRemoteCmd"
 
-# -- Find (or create) claude_desktop_config.json ------------------------------
-$configPath = Join-Path $env:APPDATA "Claude\claude_desktop_config.json"
-Write-Step "Locating Claude Desktop config: $configPath"
-New-Item -ItemType Directory -Force -Path (Split-Path $configPath) | Out-Null
+# -- Find claude_desktop_config.json ------------------------------------------
+# Its location differs between Claude Desktop versions/installers: newer ones
+# keep it per account under %LOCALAPPDATA%\Claude-Data\claude_<id>\, older ones
+# under %APPDATA%\Claude\, Microsoft Store (MSIX) installs under Packages\.
+# Writing to a location Claude Desktop doesn't read is a silent no-op, so look
+# in all of them. Newest location style wins (a leftover %APPDATA% file, e.g.
+# from an older run of this script, must not beat the real one); within it,
+# the most recently modified file - Claude Desktop rewrites its active config
+# whenever its own settings change (e.g. one folder per signed-in account).
+Write-Step "Locating Claude Desktop config..."
+if ($ConfigPath) {
+    if (-not (Test-Path $ConfigPath)) { throw "-ConfigPath not found: $ConfigPath" }
+    $configPath = (Resolve-Path $ConfigPath).Path
+} else {
+    $locations = @(
+        (Join-Path $env:LOCALAPPDATA "Claude-Data\*\claude_desktop_config.json"),
+        (Join-Path $env:LOCALAPPDATA "Packages\Claude_*\LocalCache\Roaming\Claude\claude_desktop_config.json"),
+        (Join-Path $env:APPDATA "Claude\claude_desktop_config.json")
+    )
+    $candidates = @()
+    foreach ($loc in $locations) {
+        $candidates += @(Get-ChildItem -Path $loc -ErrorAction SilentlyContinue | Sort-Object LastWriteTime -Descending)
+    }
+
+    if ($candidates.Count -eq 0) {
+        throw ("No claude_desktop_config.json found. Start Claude Desktop once so it creates one, then re-run. " +
+               "Or open Claude Desktop > Settings > Extensions > Manage (it opens the folder with the file) " +
+               "and re-run with -ConfigPath `"<that folder>\claude_desktop_config.json`".")
+    }
+    $configPath = $candidates[0].FullName
+    if ($candidates.Count -gt 1) {
+        Write-Warn2 "Found $($candidates.Count) config files; using the first (newest location, most recently modified):"
+        $candidates | ForEach-Object { Write-Host "      $($_.LastWriteTime)  $($_.FullName)" }
+        Write-Warn2 "If that's the wrong one, re-run with -ConfigPath `"<path>`" (Claude Desktop > Settings > Extensions > Manage opens the right folder)."
+    }
+}
+Write-Ok "Config: $configPath"
+
+# Claude Desktop rewrites this file while running, which can overwrite the
+# entry added below - so it has to be closed first.
+while (Get-Process -Name "Claude" -ErrorAction SilentlyContinue) {
+    Write-Warn2 "Claude Desktop is running. Fully quit it (system tray -> right-click -> Quit), then press Enter."
+    Read-Host | Out-Null
+}
 
 if (Test-Path $configPath) {
-    $raw = Get-Content $configPath -Raw
+    $raw = Get-Content $configPath -Raw -Encoding UTF8
     $config = if ([string]::IsNullOrWhiteSpace($raw)) { [PSCustomObject]@{} } else { $raw | ConvertFrom-Json }
 } else {
     $config = [PSCustomObject]@{}
@@ -144,9 +191,12 @@ if (Test-Path $configPath) {
     Write-Ok "Backed up previous config to $configPath.bak"
 }
 
-$config | ConvertTo-Json -Depth 10 | Set-Content -Path $configPath -Encoding UTF8
+# -Depth 100 (the max): the default/low depths silently flatten deeper parts of
+# Claude Desktop's own settings into strings. Written as UTF-8 WITHOUT a BOM:
+# PowerShell 5.1's Set-Content -Encoding UTF8 adds one, which JSON parsers can reject.
+$json = $config | ConvertTo-Json -Depth 100
+[System.IO.File]::WriteAllText($configPath, $json, (New-Object System.Text.UTF8Encoding $false))
 Write-Ok "Wrote: $configPath"
 
 Write-Host ""
-Write-Host "Done. Fully quit Claude Desktop (system tray -> right-click -> Quit, not just" -ForegroundColor Green
-Write-Host "closing the window) and reopen it to pick up the new '$ServerName' server." -ForegroundColor Green
+Write-Host "Done. Start Claude Desktop again to pick up the new '$ServerName' server." -ForegroundColor Green

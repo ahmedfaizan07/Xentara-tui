@@ -614,7 +614,7 @@ sudo rm /etc/systemd/system/xentara-mcp.service
 sudo systemctl daemon-reload
 ```
 
-On the Windows machine, if you ran `setup-windows-client.ps1`, remove the `xentara` entry from `claude_desktop_config.json` (a `.bak` of the file from before the script ran sits alongside it) and, optionally, `npm uninstall -g mcp-remote`.
+On the Windows machine, if you ran `setup-windows-client.ps1`, quit Claude Desktop and remove the `xentara` entry from `claude_desktop_config.json` (Claude Desktop › Settings › Extensions › Manage opens its folder; a `.bak` from before the script ran sits alongside it) and, optionally, `npm uninstall -g mcp-remote`.
 
 ---
 

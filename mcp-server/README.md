@@ -128,7 +128,7 @@ Unlike Claude Desktop, Claude Code's config supports a remote URL natively, so `
 
 Same `mcpServers` shape, in `claude_desktop_config.json`:
 - macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`
-- Windows: `%APPDATA%\Claude\claude_desktop_config.json`
+- Windows: depends on the Claude Desktop version. Newer versions: `%LOCALAPPDATA%\Claude-Data\claude_<id>\claude_desktop_config.json`; older ones: `%APPDATA%\Claude\claude_desktop_config.json`. The reliable way to find it: in Claude Desktop, **Settings › Extensions › Manage** opens the folder that contains it.
 
 ```json
 {
