@@ -34,7 +34,69 @@ C_YELLOW='\033[33m'
 info()  { echo -e "${C_CYAN}${C_BOLD}[INFO]${C_RESET}  $*"; }
 ok()    { echo -e "${C_GREEN}${C_BOLD}[OK]${C_RESET}    $*"; }
 warn()  { echo -e "${C_YELLOW}${C_BOLD}[WARN]${C_RESET}  $*"; }
-fail()  { echo -e "${C_RED}${C_BOLD}[FAIL]${C_RESET}  $*"; exit 1; }
+fail()  {
+    echo -e "${C_RED}${C_BOLD}[FAIL]${C_RESET}  $*"
+    # The PATH line may already be in ~/.bashrc by the time a later step fails.
+    [[ "${PATH_ADDED:-0}" -eq 1 ]] && path_reminder
+    exit 1
+}
+
+# An installer can't change its parent shell's PATH, so this has to be said
+# wherever the run ends — success or failure — not just once mid-output.
+path_reminder() {
+    echo ""
+    warn "${INSTALL_DIR} was added to your PATH in ~/.bashrc. To use '${APP_NAME}' in this terminal, run:"
+    echo -e "        ${C_BOLD}source ~/.bashrc${C_RESET}   (new terminals pick it up automatically)"
+}
+
+# Prints the install command for this distro's package manager.
+pkg_install_cmd() {
+    if   command -v apt-get &>/dev/null; then echo "sudo apt install $*"
+    elif command -v dnf     &>/dev/null; then echo "sudo dnf install $*"
+    elif command -v yum     &>/dev/null; then echo "sudo yum install $*"
+    elif command -v pacman  &>/dev/null; then echo "sudo pacman -S $*"
+    elif command -v zypper  &>/dev/null; then echo "sudo zypper install $*"
+    else echo "<your package manager> install $*"
+    fi
+}
+
+# Installs system packages non-interactively, via sudo unless already root.
+# Returns non-zero if there's no known package manager, no sudo, or it fails.
+pkg_install() {
+    local sudo=""
+    if [[ $EUID -ne 0 ]]; then
+        command -v sudo &>/dev/null || return 1
+        sudo="sudo"
+    fi
+    if   command -v apt-get &>/dev/null; then
+        $sudo apt-get update -qq && $sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq "$@"
+    elif command -v dnf     &>/dev/null; then $sudo dnf install -y -q "$@"
+    elif command -v yum     &>/dev/null; then $sudo yum install -y -q "$@"
+    elif command -v pacman  &>/dev/null; then $sudo pacman -S --needed --noconfirm "$@"
+    elif command -v zypper  &>/dev/null; then $sudo zypper --non-interactive install "$@"
+    else return 1
+    fi
+}
+
+# Installs Composer into $1 with the official installer, after verifying its
+# published SHA-384 checksum (https://getcomposer.org/download/). Uses the PHP
+# already found above — unlike the distro package, which can pull in its own.
+install_composer() {
+    local dest="$1" tmp expected actual rc
+    tmp="$(mktemp -d)" || return 1
+    expected="$(php -r 'echo trim((string) @file_get_contents("https://composer.github.io/installer.sig"));')"
+    actual="$(php -r 'if (!@copy("https://getcomposer.org/installer", $argv[1])) exit(1);
+                      echo hash_file("sha384", $argv[1]);' "${tmp}/composer-setup.php")"
+    if [[ -z "$expected" || "$expected" != "$actual" ]]; then
+        warn "Could not download or verify the Composer installer"
+        rm -rf "$tmp"
+        return 1
+    fi
+    php "${tmp}/composer-setup.php" --quiet --install-dir="$dest" --filename=composer
+    rc=$?
+    rm -rf "$tmp"
+    return $rc
+}
 
 echo -e "${C_BOLD}${C_CYAN}"
 echo "  ⚡ Xentara TUI Installer"
@@ -122,6 +184,44 @@ else
     mkdir -p "$INSTALL_DIR"
 fi
 
+# ── Install MCP dependencies (unzip, Composer) up front ──────────────────────
+# Done before anything else is installed, so if one can't be installed the run
+# stops here with a fix — not halfway through, with ~/.bashrc already edited.
+if [[ $WITH_MCP -eq 1 ]]; then
+    if [[ $WITH_MCP_HTTP -eq 1 ]]; then
+        RERUN_CMD="./install.sh --with-mcp-http"
+        [[ $MCP_HTTP_PORT != 8090 ]] && RERUN_CMD+="=${MCP_HTTP_PORT}"
+    else
+        RERUN_CMD="./install.sh --with-mcp"
+    fi
+
+    # Composer extracts its downloads with the zip extension or unzip/7z;
+    # without either, `composer install` dies on the first package.
+    if ! php -m 2>/dev/null | grep -qi '^zip$' \
+       && ! command -v unzip &>/dev/null && ! command -v 7z &>/dev/null; then
+        info "Installing unzip (needed by Composer)..."
+        pkg_install unzip || fail "Could not install unzip. Install it with: $(pkg_install_cmd unzip) — then re-run: ${RERUN_CMD}"
+        ok "unzip installed"
+    fi
+
+    if command -v composer &>/dev/null; then
+        COMPOSER_BIN="$(command -v composer)"
+    elif [[ -x "${INSTALL_DIR}/composer" ]]; then
+        COMPOSER_BIN="${INSTALL_DIR}/composer"
+    else
+        info "Installing Composer to ${INSTALL_DIR}..."
+        if install_composer "$INSTALL_DIR"; then
+            COMPOSER_BIN="${INSTALL_DIR}/composer"
+        else
+            # Fall back to the distro package (may pull in its own php-cli).
+            warn "Official Composer installer failed — trying the system package instead..."
+            pkg_install composer && COMPOSER_BIN="$(command -v composer)" \
+                || fail "Could not install Composer. Install it from https://getcomposer.org/download/ — then re-run: ${RERUN_CMD}"
+        fi
+    fi
+    ok "Composer: $("$COMPOSER_BIN" --version 2>/dev/null | awk '{print $3}')"
+fi
+
 # ── Install the app payload (script + shared library) into the share dir ─────
 info "Installing to ${SHARE_DIR}..."
 mkdir -p "${SHARE_DIR}/src"
@@ -139,6 +239,7 @@ chmod +x "$DEST"
 ok "Linked: ${DEST}"
 
 # ── Check PATH ────────────────────────────────────────────────────────────────
+PATH_ADDED=0
 if ! echo "$PATH" | tr ':' '\n' | grep -qx "$INSTALL_DIR"; then
     PATH_LINE="export PATH=\"${INSTALL_DIR}:\$PATH\""
     if ! grep -qF "$PATH_LINE" "${HOME}/.bashrc" 2>/dev/null; then
@@ -150,6 +251,7 @@ if ! echo "$PATH" | tr ':' '\n' | grep -qx "$INSTALL_DIR"; then
         info "${INSTALL_DIR} already in ~/.bashrc — run: source ~/.bashrc"
     fi
     export PATH="${INSTALL_DIR}:${PATH}"
+    PATH_ADDED=1
 fi
 
 # ── Optionally install the MCP server ─────────────────────────────────────────
@@ -157,9 +259,6 @@ if [[ $WITH_MCP -eq 1 ]]; then
     echo ""
     info "Setting up the Xentara MCP server..."
     [[ -d "$MCP_SOURCE_DIR" ]] || fail "Cannot find ${MCP_SOURCE_DIR}"
-    if ! command -v composer &>/dev/null; then
-        fail "Composer is not installed. Install it from https://getcomposer.org/ and re-run: ./install.sh --with-mcp"
-    fi
 
     MCP_DEST="${SHARE_DIR}/mcp-server"
     mkdir -p "$MCP_DEST"
@@ -170,8 +269,14 @@ if [[ $WITH_MCP -eq 1 ]]; then
     cp "${MCP_SOURCE_DIR}/XentaraTools.php" "$MCP_DEST/"
     ok "Copied MCP server to ${MCP_DEST}"
 
+    # Client-setup instructions as a command, so they're available after install too.
+    sed "s|@SHARE_DIR@|${SHARE_DIR}|" "${MCP_SOURCE_DIR}/xentara-mcp-info" > "${INSTALL_DIR}/xentara-mcp-info"
+    chmod +x "${INSTALL_DIR}/xentara-mcp-info"
+    ok "Installed: ${INSTALL_DIR}/xentara-mcp-info"
+
     info "Running composer install (this contacts packagist.org)..."
-    (cd "$MCP_DEST" && composer install --no-dev --no-interaction) || fail "composer install failed in ${MCP_DEST}"
+    (cd "$MCP_DEST" && "$COMPOSER_BIN" install --no-dev --no-interaction) \
+        || fail "composer install failed in ${MCP_DEST} — fix the error above, then re-run: ${RERUN_CMD}"
     ok "MCP server dependencies installed"
 
     # ── Optionally run it as a persistent HTTP service (systemd) ──────────────
@@ -179,7 +284,10 @@ if [[ $WITH_MCP -eq 1 ]]; then
         echo ""
         info "Setting up the MCP server as a persistent HTTP service on port ${MCP_HTTP_PORT}..."
 
-        DEFAULT_ALLOWED_HOSTS="$(hostname).local,$(hostname -I 2>/dev/null | awk '{print $1}')"
+        # IP first: it's what the printed client URL uses, and unlike <hostname>.local
+        # (mDNS, same-subnet only) it resolves from clients on other subnets too.
+        PRIMARY_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
+        DEFAULT_ALLOWED_HOSTS="${PRIMARY_IP:+${PRIMARY_IP},}$(hostname).local"
         ALLOWED_HOSTS="${XENTARA_MCP_ALLOWED_HOSTS:-$DEFAULT_ALLOWED_HOSTS}"
 
         if [[ $EUID -eq 0 ]]; then
@@ -240,7 +348,7 @@ EOF
         fi
 
         echo ""
-        warn "Firewall: make sure port ${MCP_HTTP_PORT}/tcp is reachable from your client machine, e.g.: sudo ufw allow ${MCP_HTTP_PORT}/tcp"
+        warn "Firewall: make sure port ${MCP_HTTP_PORT}/tcp is reachable from your client machine, e.g.: sudo ufw allow ${MCP_HTTP_PORT}/tcp  (or with firewalld: sudo firewall-cmd --permanent --add-port=${MCP_HTTP_PORT}/tcp && sudo firewall-cmd --reload)"
     fi
 fi
 
@@ -256,50 +364,9 @@ echo "  Config: ~/.config/xentara-tui/config.json"
 echo ""
 
 if [[ $WITH_MCP -eq 1 ]]; then
-    echo -e "${C_CYAN}${C_BOLD}MCP server${C_RESET}"
-    echo ""
-    echo "  Reads XENTARA_HOST / XENTARA_PORT / XENTARA_USER / XENTARA_PASS env vars,"
-    echo "  falling back to the same saved config as ${APP_NAME} above."
-    echo "  Set XENTARA_MCP_ALLOW_WRITE=1 to enable the write tool (off by default)."
-    echo ""
-
-    if [[ $WITH_MCP_HTTP -eq 1 ]]; then
-        echo "  Running persistently as an HTTP service at: http://$(echo "$ALLOWED_HOSTS" | cut -d, -f1):${MCP_HTTP_PORT}/mcp"
-        echo ""
-        echo "  Use this from a client on a DIFFERENT machine — no PHP/Composer needed there,"
-        echo "  just Node.js (via npx). In that machine's Claude Desktop config:"
-        cat << EOF
-    {
-      "mcpServers": {
-        "xentara": {
-          "command": "npx",
-          "args": ["mcp-remote@latest", "http://$(echo "$ALLOWED_HOSTS" | cut -d, -f1):${MCP_HTTP_PORT}/mcp", "--allow-http", "--transport", "http-only"]
-        }
-      }
-    }
-EOF
-        echo ""
-        echo "  (Claude Code on that machine can instead use \"type\": \"http\", \"url\": \"http://$(echo "$ALLOWED_HOSTS" | cut -d, -f1):${MCP_HTTP_PORT}/mcp\" directly — no bridge needed.)"
-        echo ""
-    fi
-
-    echo "  Script: ${SHARE_DIR}/mcp-server/server.php"
-    echo ""
-    echo "  Use this from a client on THIS SAME machine (needs PHP/Composer here, already"
-    echo "  installed above). Add it to Claude Code with:"
-    echo "    claude mcp add xentara php ${SHARE_DIR}/mcp-server/server.php"
-    echo ""
-    echo "  Or add this to a .mcp.json / Claude Desktop config on this machine:"
-    cat << EOF
-    {
-      "mcpServers": {
-        "xentara": {
-          "command": "php",
-          "args": ["${SHARE_DIR}/mcp-server/server.php"],
-          "env": { "XENTARA_MCP_ALLOW_WRITE": "0" }
-        }
-      }
-    }
-EOF
-    echo ""
+    # Same output as running `xentara-mcp-info` later — one source for both.
+    "${INSTALL_DIR}/xentara-mcp-info" || true
 fi
+
+[[ $PATH_ADDED -eq 1 ]] && path_reminder
+exit 0

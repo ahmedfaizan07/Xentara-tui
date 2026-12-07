@@ -1,0 +1,152 @@
+#!/usr/bin/env bash
+# ── xentara-mcp-info ─────────────────────────────────────────────────────────
+# Prints how to connect an MCP client (Claude Desktop / Claude Code) to this
+# machine's Xentara MCP server. Installed next to xentara-tui by install.sh,
+# which also runs it at the end of the install.
+#
+# Reads the live service settings every time (port, allowed hosts, write mode,
+# state), so the output stays right if the IP, port or config changes later.
+# Colors only on a terminal, so `xentara-mcp-info > mcp-setup.txt` is clean.
+
+set -uo pipefail
+
+SHARE_DIR="@SHARE_DIR@"   # filled in by install.sh
+SERVER_PHP="${SHARE_DIR}/mcp-server/server.php"
+WIN_SCRIPT_URL="https://raw.githubusercontent.com/ahmedfaizan07/Xentara-tui/main/mcp-server/setup-windows-client.ps1"
+
+if [[ -t 1 ]]; then
+    B=$'\033[1m'; C=$'\033[36m'; G=$'\033[32m'; Y=$'\033[33m'; RED=$'\033[31m'; R=$'\033[0m'
+else
+    B=; C=; G=; Y=; RED=; R=
+fi
+section() { echo ""; echo "${C}${B}$*${R}"; echo ""; }
+
+# ── Find the HTTP service (user unit first, then system-wide) ────────────────
+UNIT_FILE=""; SCTL=()
+if [[ -f "${HOME}/.config/systemd/user/xentara-mcp.service" ]]; then
+    UNIT_FILE="${HOME}/.config/systemd/user/xentara-mcp.service"; SCTL=(systemctl --user)
+elif [[ -f /etc/systemd/system/xentara-mcp.service ]]; then
+    UNIT_FILE=/etc/systemd/system/xentara-mcp.service; SCTL=(systemctl)
+fi
+
+echo "${C}${B}Xentara MCP server — client setup${R}"
+
+if [[ -n "$UNIT_FILE" ]]; then
+    # Prefer systemd's merged view (includes `systemctl edit` drop-ins);
+    # fall back to the unit file if the bus isn't reachable (e.g. some SSH sessions).
+    ENV_LINE="$("${SCTL[@]}" show -p Environment --value xentara-mcp 2>/dev/null)"
+    [[ -z "$ENV_LINE" ]] && ENV_LINE="$(sed -n 's/^Environment=//p' "$UNIT_FILE" | tr '\n' ' ')"
+    env_val() { tr ' ' '\n' <<< "$ENV_LINE" | sed -n "s/^$1=//p" | tail -1; }
+
+    ALLOWED_HOSTS="$(env_val XENTARA_MCP_ALLOWED_HOSTS)"
+    ALLOW_WRITE="$(env_val XENTARA_MCP_ALLOW_WRITE)"
+    PORT="$(sed -n 's/^ExecStart=.* -S [^ ]*:\([0-9][0-9]*\) .*/\1/p' "$UNIT_FILE" | tail -1)"
+    PORT="${PORT:-8090}"
+    STATE="$("${SCTL[@]}" is-active xentara-mcp 2>/dev/null || true)"
+
+    # Use this machine's current IP if the server accepts it: unlike
+    # <hostname>.local (mDNS), an IP works from clients on other subnets.
+    CUR_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
+    HOST=""
+    if [[ -n "$CUR_IP" && ",${ALLOWED_HOSTS}," == *",${CUR_IP},"* ]]; then
+        HOST="$CUR_IP"
+    else
+        for h in ${ALLOWED_HOSTS//,/ }; do
+            case "$h" in localhost|127.0.0.1|"[::1]") ;; *) HOST="$h"; break ;; esac
+        done
+    fi
+    HOST="${HOST:-${CUR_IP:-localhost}}"
+    URL="http://${HOST}:${PORT}/mcp"
+
+    case "$STATE" in
+        active) STATE_TXT="${G}running${R}" ;;
+        "")     STATE_TXT="${Y}unknown${R} (check: ${SCTL[*]} status xentara-mcp)" ;;
+        *)      STATE_TXT="${RED}${STATE}${R} (start it: ${SCTL[*]} restart xentara-mcp)" ;;
+    esac
+
+    echo ""
+    echo "  Server URL:    ${B}${URL}${R}"
+    echo "  Service:       ${STATE_TXT}"
+    echo "  Allowed hosts: ${ALLOWED_HOSTS:-localhost only}"
+    if [[ "$ALLOW_WRITE" =~ ^(1|true|yes|on)$ ]]; then
+        echo "  Write tool:    ${Y}enabled${R}"
+    else
+        echo "  Write tool:    disabled (read-only)"
+    fi
+
+    if [[ -n "$CUR_IP" && ",${ALLOWED_HOSTS}," != *",${CUR_IP},"* ]]; then
+        echo ""
+        echo "  ${Y}${B}Note:${R} this machine's IP (${CUR_IP}) is not in the allowed hosts, so clients"
+        echo "  using it are rejected. To allow it: ${SCTL[*]} edit xentara-mcp, add"
+        echo "    [Service]"
+        echo "    Environment=XENTARA_MCP_ALLOWED_HOSTS=${CUR_IP}${ALLOWED_HOSTS:+,${ALLOWED_HOSTS}}"
+        echo "  then: ${SCTL[*]} restart xentara-mcp"
+    fi
+
+    # ── Remote machines ───────────────────────────────────────────────────────
+    section "Windows + Claude Desktop (recommended) — run in PowerShell on that machine:"
+    cat << EOF
+  irm ${WIN_SCRIPT_URL} -OutFile setup-windows-client.ps1
+  \$c = Get-Content .\\setup-windows-client.ps1 -Raw -Encoding UTF8
+  Set-Content .\\setup-windows-client.ps1 \$c -Encoding UTF8
+  powershell -ExecutionPolicy Bypass -File .\\setup-windows-client.ps1 -ServerUrl "${URL}"
+
+  Then fully quit Claude Desktop (tray icon > Quit) and reopen it.
+  Needs Node.js on that machine; no PHP/Composer.
+EOF
+
+    section "Any OS + Claude Desktop, manual — add to claude_desktop_config.json (needs Node.js):"
+    cat << EOF
+    {
+      "mcpServers": {
+        "xentara": {
+          "command": "npx",
+          "args": ["mcp-remote@latest", "${URL}", "--allow-http", "--transport", "http-only"]
+        }
+      }
+    }
+EOF
+
+    section "Claude Code on another machine (no bridge needed):"
+    echo "  claude mcp add --transport http xentara ${URL}"
+
+    section "If the client can't connect — check from the client machine:"
+    echo "  Windows:  Test-NetConnection ${HOST} -Port ${PORT}     (TcpTestSucceeded must be True)"
+    echo "  Linux:    nc -zv ${HOST} ${PORT}"
+    echo "  Timeout -> firewall between the machines, or the client resolves the name"
+    echo "  differently: use the IP. HTTP 403 -> the host in the URL is not in the allowed hosts."
+    if [[ "${SCTL[*]}" == "systemctl --user" ]] \
+       && [[ "$(loginctl show-user "$(whoami)" -p Linger --value 2>/dev/null)" != "yes" ]]; then
+        echo ""
+        echo "  ${Y}${B}Note:${R} the service stops when you log out. Keep it running with:"
+        echo "    sudo loginctl enable-linger $(whoami)"
+    fi
+else
+    echo ""
+    echo "  The HTTP service is not installed, so only clients on THIS machine can connect."
+    echo "  To serve other machines (e.g. Claude Desktop on Windows), re-run the installer with:"
+    echo "    ./install.sh --with-mcp-http"
+fi
+
+# ── Same machine ──────────────────────────────────────────────────────────────
+section "Client on THIS machine (uses PHP here, not the HTTP service):"
+cat << EOF
+  Claude Code:  claude mcp add xentara php ${SERVER_PHP}
+
+  Claude Desktop / .mcp.json:
+    {
+      "mcpServers": {
+        "xentara": {
+          "command": "php",
+          "args": ["${SERVER_PHP}"],
+          "env": { "XENTARA_MCP_ALLOW_WRITE": "0" }
+        }
+      }
+    }
+
+  Credentials: XENTARA_HOST / XENTARA_PORT / XENTARA_USER / XENTARA_PASS env vars,
+  falling back to the saved xentara-tui config (~/.config/xentara-tui/config.json).
+  Set XENTARA_MCP_ALLOW_WRITE=1 to enable the write tool (off by default).
+EOF
+echo ""
+echo "Show this again any time with: ${B}xentara-mcp-info${R}   (save it: xentara-mcp-info > mcp-setup.txt)"

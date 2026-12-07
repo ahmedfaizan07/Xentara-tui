@@ -54,6 +54,8 @@ A terminal user interface for browsing and monitoring the [Xentara](https://www.
 | **Terminal**      | VT100+    | Any modern terminal (gnome-terminal, kitty, alacritty, Windows Terminal) |
 | **Xentara**       | 2.0+      | Running with WebSocket API enabled       |
 
+The optional MCP server additionally needs Composer and `unzip` (or PHP's `zip` extension); `install.sh` installs them for you. A Windows machine running Claude Desktop needs only [Node.js](https://nodejs.org/).
+
 > **Important:** Xentara must be running on the target machine for the WebSocket connection to succeed. If Xentara is installed but not started, open a terminal on that machine and run `xentara` to start it. If the Xentara process is stopped while the TUI is open, the TUI will detect the disconnection and let you press `c` to reconnect once Xentara is running again.
 
 ### Checking Requirements
@@ -91,33 +93,87 @@ sudo pacman -S php
 
 ## Quick Start
 
-### Option 1: One-Line Install from GitHub
+### 1. Install the TUI
+
+On the machine that can reach Xentara:
 
 ```bash
 git clone https://github.com/ahmedfaizan07/xentara-tui.git
 cd xentara-tui
 ./install.sh
+source ~/.bashrc     # only if the installer says it added ~/.local/bin to your PATH
+xentara-tui          # first run asks for host, port, user and password
 ```
 
-Then run:
+To try it without installing, run `php xentara-tui.php` from the checkout instead.
+
+### 2. Optional: let Claude use Xentara (MCP server)
+
+Choose where Claude runs:
+
+<details open>
+<summary><b>Claude Desktop on another machine (e.g. your Windows PC)</b>: the usual setup</summary>
+
+**a) On the Xentara machine**, install with the HTTP service:
 
 ```bash
-xentara-tui
+./install.sh --with-mcp-http
 ```
 
-### Option 2: Run Directly (No Install)
+The installer installs Composer and `unzip` if they're missing (it may ask for your `sudo` password), then starts the MCP server as a background service on port 8090. If it prints a `loginctl enable-linger` warning, run that command so the service keeps running after you log out:
 
 ```bash
-git clone https://github.com/ahmedfaizan07/xentara-tui.git
-cd xentara-tui
-php xentara-tui.php
+sudo loginctl enable-linger $USER
 ```
 
-### Option 3: curl One-Liner
+**b) Still on the Xentara machine**, show the client setup commands. Your server URL is already filled in:
 
 ```bash
-curl -sL https://raw.githubusercontent.com/ahmedfaizan07/xentara-tui/main/install.sh | bash
+xentara-mcp-info
 ```
+
+Run this any time later to see them again, or save them with `xentara-mcp-info > mcp-setup.txt`.
+
+**c) On the Windows machine**, open PowerShell and paste the four commands from the *Windows + Claude Desktop* section of that output. They look like this, with your URL:
+
+```powershell
+irm https://raw.githubusercontent.com/ahmedfaizan07/Xentara-tui/main/mcp-server/setup-windows-client.ps1 -OutFile setup-windows-client.ps1
+$c = Get-Content .\setup-windows-client.ps1 -Raw -Encoding UTF8
+Set-Content .\setup-windows-client.ps1 $c -Encoding UTF8
+powershell -ExecutionPolicy Bypass -File .\setup-windows-client.ps1 -ServerUrl "http://192.168.1.50:8090/mcp"
+```
+
+The Windows machine needs [Node.js](https://nodejs.org/), but no PHP or Composer.
+
+**d) Fully quit Claude Desktop** (tray icon › Quit, not just closing the window), reopen it, and ask: *"What Xentara version is running?"*
+
+If it can't connect, run `Test-NetConnection <server-ip> -Port 8090` on Windows. `TcpTestSucceeded : False` means a firewall is blocking the port; see [Troubleshooting](#mcp-server-http-client-times-out-connecting-but-the-service-is-running).
+
+</details>
+
+<details>
+<summary><b>Claude Code or Claude Desktop on the same machine as Xentara</b></summary>
+
+```bash
+./install.sh --with-mcp
+xentara-mcp-info       # prints the exact commands below with your paths
+claude mcp add xentara php ~/.local/share/xentara-tui/mcp-server/server.php
+```
+
+</details>
+
+<details>
+<summary><b>Claude Code on another machine</b></summary>
+
+Do step **a)** above on the Xentara machine, then on the Claude Code machine:
+
+```bash
+claude mcp add --transport http xentara http://<server-ip>:8090/mcp
+```
+
+</details>
+
+The MCP server signs in to Xentara with the TUI's saved credentials, so run `xentara-tui` once on the Xentara machine first. It is **read-only** by default; see [MCP Server](#mcp-server-ai-integration) to enable writes.
 
 
 ---
@@ -142,7 +198,11 @@ sudo ./install.sh
 ./install.sh --with-mcp-http
 ```
 
-Run with no flags and an interactive terminal, and the installer will also ask whether to set up the MCP server. If `~/.local/bin` isn't in your PATH, the installer adds it to `~/.bashrc` for you automatically.
+Run with no flags and an interactive terminal, and the installer will also ask whether to set up the MCP server.
+
+- **PATH:** if `~/.local/bin` isn't on your PATH, the installer adds it to `~/.bashrc`. An installer can't change the shell it was started from, so run `source ~/.bashrc` once afterwards (it reminds you at the end), or open a new terminal.
+- **MCP dependencies:** with `--with-mcp` / `--with-mcp-http`, missing dependencies are installed before anything else: `unzip` via your package manager (apt/dnf/yum/pacman/zypper, using `sudo`), and Composer via the official installer (checksum-verified, into `~/.local/bin`). If one can't be installed, the installer stops with the command to fix it and how to re-run.
+- **`xentara-mcp-info`:** installed alongside the MCP server. It prints how to connect Claude Desktop / Claude Code, with this machine's URL filled in from the running service. The installer shows it at the end; run it again whenever you need it.
 
 ### Manual Install
 
@@ -266,18 +326,25 @@ An optional [MCP](https://modelcontextprotocol.io/) server lets an AI assistant 
 
 ### Setup
 
+Follow [Quick Start step 2](#2-optional-let-claude-use-xentara-mcp-server). In short:
+
 ```bash
-# Same machine as the MCP client (e.g. Claude Code) — stdio, no network port:
-./install.sh --with-mcp
-
-# MCP client on a DIFFERENT machine — runs persistently as an HTTP service
-# (systemd), so that machine needs no PHP/Composer at all:
-./install.sh --with-mcp-http
-
-# Or set either up manually — see mcp-server/README.md
-cd mcp-server
-composer install
+./install.sh --with-mcp-http   # Claude on ANOTHER machine: runs as an HTTP service (systemd)
+./install.sh --with-mcp        # Claude on THIS machine: stdio, no network port
+xentara-mcp-info               # prints the client setup for your machine, any time
 ```
+
+For a manual setup without the installer, see [mcp-server/README.md](mcp-server/README.md).
+
+To **enable the write tool** on the HTTP service, set `XENTARA_MCP_ALLOW_WRITE=1` in the service and restart it, then fully quit and reopen the MCP client:
+
+```bash
+systemctl --user edit xentara-mcp     # add:  [Service]
+                                      #       Environment=XENTARA_MCP_ALLOW_WRITE=1
+systemctl --user restart xentara-mcp
+```
+
+For a system-wide install (`sudo ./install.sh --with-mcp-http`), use `sudo systemctl` instead of `systemctl --user`.
 
 ### Credentials
 
@@ -302,11 +369,14 @@ If no credentials are found anywhere, it fails fast with a message on stderr —
 
 ### Connecting an MCP client
 
-Two ways to reach it: `server.php` over **stdio** (client launches it locally — needs PHP/Composer on the client's own machine), or `http-server.php` running persistently as an **HTTP** service (`--with-mcp-http` above) that a client on a different machine connects to over the network with no PHP/Composer of its own. Claude Code and Claude Desktop both work either way (Claude Desktop needs the small `mcp-remote` bridge for the HTTP path, since its config format has no native remote-server entry — `mcp-server/setup-windows-client.ps1` sets this up in one shot on Windows, including a couple of non-obvious npm/antivirus pitfalls found the hard way); ChatGPT needs the HTTP path plus real authentication in front of it, which isn't set up by default. Full setup for every case is in [mcp-server/README.md](mcp-server/README.md#connecting-an-mcp-client) — quick version for Claude Code, same machine:
+There are two ways to reach the server:
 
-```bash
-claude mcp add xentara php /absolute/path/to/mcp-server/server.php
-```
+- **stdio** (`server.php`): the client starts the server itself, so the client's machine needs PHP and Composer.
+- **HTTP** (`http-server.php`, set up by `--with-mcp-http`): runs as a service, and a client on another machine connects over the network with no PHP of its own.
+
+Claude Code and Claude Desktop work either way. Claude Desktop needs the small `mcp-remote` bridge for HTTP, because its config has no remote-server entry. On Windows, `mcp-server/setup-windows-client.ps1` sets that up, and `xentara-mcp-info` prints the exact command to run it. ChatGPT needs HTTP plus real authentication in front of it, which isn't set up by default.
+
+Every client's config, including macOS and manual setups, is in [mcp-server/README.md](mcp-server/README.md#connecting-an-mcp-client).
 
 ### Trust model
 
@@ -441,15 +511,41 @@ The MCP server never prompts interactively (stdin is the JSON-RPC channel) — i
 
 ### MCP Server (HTTP): `403 Forbidden: Invalid Host header`
 
-The DNS-rebinding protection only accepts requests whose `Host` header is on `XENTARA_MCP_ALLOWED_HOSTS` (default: localhost only). A client connecting by hostname or LAN IP needs that value listed explicitly — `install.sh --with-mcp-http` sets a sensible default automatically; if you changed the hostname/IP afterward, update the systemd unit's `Environment=XENTARA_MCP_ALLOWED_HOSTS=...` line and `systemctl --user restart xentara-mcp` (or the `sudo systemctl` equivalent for a system-wide install).
+The DNS-rebinding protection only accepts requests whose `Host` header is on `XENTARA_MCP_ALLOWED_HOSTS` (default: localhost only). The host in the client's URL must be on that list. `install.sh --with-mcp-http` adds this machine's IP and `<hostname>.local` automatically. If the IP changed since, `xentara-mcp-info` warns you and prints the exact `systemctl edit` fix.
 
 ### MCP Server (HTTP): client times out connecting, but the service is running
 
-Almost always a firewall — a service listening on `0.0.0.0` is still blocked by `ufw` for traffic arriving from another machine, even though anything local (including a test from the server machine itself) works fine regardless. Check `sudo ufw status verbose` and allow the port (scoped to your LAN subnet, since this server has no authentication of its own beyond the host check):
-```bash
-sudo ufw allow from 192.168.1.0/24 to any port 8090 proto tcp
+Claude Desktop's log shows `ConnectTimeoutError` / `UND_ERR_CONNECT_TIMEOUT` and *"Couldn't start"*. The request never reached the server. Narrow it down from the client machine (Windows PowerShell):
+
+```powershell
+Resolve-DnsName <server-name>                      # does the name resolve, and to the right IP?
+Test-NetConnection <server-ip> -Port 8090          # TcpTestSucceeded must be True
 ```
-(adjust the subnet to match your network). Router/Wi-Fi "client isolation" can cause the identical symptom one layer up — if a plain `ping`/`Test-NetConnection` between the two machines also fails, that's a network setting, not this firewall rule.
+
+- **The name doesn't resolve, or resolves to the wrong IP.** `<hostname>.local` names rely on mDNS, which usually doesn't work across subnets. Use the server's IP in the URL instead (`xentara-mcp-info` already prefers it), and re-run the Windows setup script with that URL.
+- **It fails even by IP: a firewall.** On the server, check which firewall is active and open the port, ideally only for your LAN subnet, since this server has no authentication beyond the host check:
+  ```bash
+  sudo ufw allow from 192.168.1.0/24 to any port 8090 proto tcp            # ufw (Ubuntu)
+  sudo firewall-cmd --permanent --add-port=8090/tcp && sudo firewall-cmd --reload   # firewalld (Fedora/RHEL)
+  sudo nft list ruleset                                                      # neither installed? check nftables
+  ```
+  If the server has no firewall rules at all, the block is between the machines: a router between subnets, a cloud/hypervisor security group, or Wi-Fi client isolation. If SSH (port 22) works but 8090 doesn't, ask whoever runs the network to allow TCP 8090.
+- **It worked before but stopped after you logged out of the server.** The user service stops at logout unless linger is enabled: `sudo loginctl enable-linger $USER`.
+
+### MCP Server (Windows): `Unexpected token` / `The ampersand (&) character is not allowed` running `setup-windows-client.ps1`
+
+Windows PowerShell 5.1 misreads UTF-8 files that have no byte-order mark, and older copies of the script contained non-ASCII characters. Re-save the downloaded file, then run it again:
+
+```powershell
+$c = Get-Content .\setup-windows-client.ps1 -Raw -Encoding UTF8
+Set-Content .\setup-windows-client.ps1 $c -Encoding UTF8
+```
+
+The commands from `xentara-mcp-info` already include these two lines.
+
+### MCP install: `The zip extension and unzip/7z commands are both missing`
+
+Composer can't unpack its downloads. Current versions of `install.sh` install `unzip` for you; with an older checkout, run `sudo apt install unzip` (or your distro's equivalent) and re-run `./install.sh --with-mcp-http`.
 
 ### MCP Server: Claude Desktop/Code only shows some tools (e.g. no `xentara_write` after enabling it)
 
@@ -488,10 +584,10 @@ journalctl --user -u xentara-mcp -f
 
 ```bash
 # Remove the launcher and installed files (includes the MCP server, if installed)
-rm ~/.local/bin/xentara-tui
+rm ~/.local/bin/xentara-tui ~/.local/bin/xentara-mcp-info
 rm -rf ~/.local/share/xentara-tui
 # or if installed system-wide:
-sudo rm /usr/local/bin/xentara-tui
+sudo rm /usr/local/bin/xentara-tui /usr/local/bin/xentara-mcp-info
 sudo rm -rf /usr/local/share/xentara-tui
 
 # Remove saved config
@@ -534,6 +630,7 @@ xentara-tui/
 │   ├── http-server.php    # HTTP entrypoint (client on a different machine)
 │   ├── XentaraTools.php   # Shared tool definitions used by both entrypoints
 │   ├── setup-windows-client.ps1  # One-shot Claude Desktop (Windows) client setup for the HTTP path
+│   ├── xentara-mcp-info   # Prints client setup for this machine (installed on PATH by install.sh)
 │   ├── composer.json      # Requires mcp/sdk (the only Composer dependency in this repo)
 │   ├── composer.lock      # Pinned dependency versions (committed — reviewable, reproducible installs)
 │   ├── .gitignore         # Excludes vendor/

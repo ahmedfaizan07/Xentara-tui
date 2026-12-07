@@ -12,7 +12,7 @@
         This relocates both out of AppData BEFORE installing anything, rather
         than discovering the failure and fixing it after the fact.
       - Installs mcp-remote as a real global package (not via `npx ...@latest`,
-        which re-resolves/re-extracts on every single launch — a much larger
+        which re-resolves/re-extracts on every single launch - a much larger
         window for the same corruption, and slower to start every time).
       - Adds/updates the "xentara" entry in claude_desktop_config.json by
         parsing and re-serializing the existing JSON, so other configured
@@ -61,16 +61,16 @@ function Write-Step($msg) { Write-Host "==> $msg" -ForegroundColor Cyan }
 function Write-Ok($msg)   { Write-Host "OK: $msg" -ForegroundColor Green }
 function Write-Warn2($msg) { Write-Host "WARN: $msg" -ForegroundColor Yellow }
 
-# ── Check Node.js/npm are available ──────────────────────────────────────────
+# -- Check Node.js/npm are available ------------------------------------------
 Write-Step "Checking for Node.js/npm..."
 if (-not (Get-Command npm -ErrorAction SilentlyContinue)) {
     throw "npm not found. Install Node.js first: https://nodejs.org/ (LTS is fine), then re-run this script."
 }
 Write-Ok "npm found: $(npm --version)"
 
-# ── Relocate npm's cache + global-install prefix out of AppData ─────────────
+# -- Relocate npm's cache + global-install prefix out of AppData -------------
 # Doing this unconditionally, before the first install, rather than only
-# after a corrupted-extraction failure — avoids the whole class of problem.
+# after a corrupted-extraction failure - avoids the whole class of problem.
 $npmCacheDir  = Join-Path $InstallDir "npm-cache"
 $npmPrefixDir = Join-Path $InstallDir "npm-global"
 
@@ -96,20 +96,20 @@ if ($userPath -notlike "*$npmPrefixDir*") {
     Write-Ok "Already on User PATH."
 }
 
-# ── Install mcp-remote, pinned (not @latest — see script header) ────────────
+# -- Install mcp-remote, pinned (not @latest - see script header) ------------
 Write-Step "Installing mcp-remote@$McpRemoteVersion..."
 npm install -g "mcp-remote@$McpRemoteVersion"
 if ($LASTEXITCODE -ne 0) {
-    throw "npm install failed. If you see TAR_ENTRY_ERROR/EPERM/ENOENT errors above, that's antivirus/EDR interference even in the new location — check Windows Security > Virus & threat protection > Exclusions, or ask IT to exclude $InstallDir."
+    throw "npm install failed. If you see TAR_ENTRY_ERROR/EPERM/ENOENT errors above, that's antivirus/EDR interference even in the new location - check Windows Security > Virus & threat protection > Exclusions, or ask IT to exclude $InstallDir."
 }
 
 $mcpRemoteCmd = Join-Path $npmPrefixDir "mcp-remote.cmd"
 if (-not (Test-Path $mcpRemoteCmd)) {
-    throw "Install reported success but $mcpRemoteCmd is missing — something is still wrong with the npm install location."
+    throw "Install reported success but $mcpRemoteCmd is missing - something is still wrong with the npm install location."
 }
 Write-Ok "mcp-remote installed: $mcpRemoteCmd"
 
-# ── Find (or create) claude_desktop_config.json ──────────────────────────────
+# -- Find (or create) claude_desktop_config.json ------------------------------
 $configPath = Join-Path $env:APPDATA "Claude\claude_desktop_config.json"
 Write-Step "Locating Claude Desktop config: $configPath"
 New-Item -ItemType Directory -Force -Path (Split-Path $configPath) | Out-Null

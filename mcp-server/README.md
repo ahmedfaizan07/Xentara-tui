@@ -2,6 +2,8 @@
 
 Exposes the Xentara model tree as MCP tools, so an AI assistant can browse it and read (and optionally write) element attributes — the same data `xentara-tui` shows, over the same protocol client (`../src/XentaraClient.php`).
 
+> **Just want it working?** Follow [Quick Start step 2](../README.md#2-optional-let-claude-use-xentara-mcp-server) in the main README: run `./install.sh --with-mcp-http`, then `xentara-mcp-info`, and paste the commands it prints on the client machine. This page covers manual setups and the details.
+
 Two entrypoints, for two different situations:
 
 | Entrypoint | Transport | Use when |
@@ -63,7 +65,7 @@ XENTARA_MCP_ALLOWED_HOSTS=<this-machine's-hostname-or-IP> \
 
 **`XENTARA_MCP_ALLOWED_HOSTS` is required beyond localhost.** The SDK's DNS-rebinding protection rejects any request whose `Host` header isn't on this list (default: localhost only), and a request relayed from another machine carries *this* server's own hostname/IP in that header, not `localhost`. Comma-separated if you need more than one (e.g. a `.local` mDNS name and a raw IP).
 
-Firewall: make sure the chosen port is reachable from the client machine (e.g. `sudo ufw allow 8090/tcp`).
+Firewall: make sure the chosen port is reachable from the client machine (e.g. `sudo ufw allow 8090/tcp`, or `sudo firewall-cmd --permanent --add-port=8090/tcp && sudo firewall-cmd --reload` with firewalld). If it times out, see [Troubleshooting](../README.md#mcp-server-http-client-times-out-connecting-but-the-service-is-running).
 
 **No authentication of its own beyond the host check.** Anyone who can reach the port gets every registered tool — this is a LAN/private-network tool, not one to expose past a firewall. See [Trust model](../README.md#mcp-server-ai-integration) in the main README.
 
@@ -155,7 +157,9 @@ irm https://raw.githubusercontent.com/ahmedfaizan07/Xentara-tui/main/mcp-server/
 powershell -ExecutionPolicy Bypass -File .\setup-windows-client.ps1 -ServerUrl "http://your-xentara-host.local:8090/mcp"
 ```
 
-Replace `your-xentara-host.local` with wherever `http-server.php` is actually running (the hostname or IP you set in `XENTARA_MCP_ALLOWED_HOSTS`).
+Replace `your-xentara-host.local` with wherever `http-server.php` is actually running (the hostname or IP you set in `XENTARA_MCP_ALLOWED_HOSTS`). Prefer the IP: `.local` names only resolve on the same subnet.
+
+**Easiest:** run `xentara-mcp-info` on the server (installed by `install.sh --with-mcp-http`). It prints these commands with the right URL already filled in, read from the running service, plus the manual config, the Claude Code command and connection checks.
 
 `-ExecutionPolicy Bypass` on that one invocation is what lets a freshly-downloaded, unsigned script actually run — PowerShell blocks downloaded `.ps1` files by default (a "running scripts is disabled" or "not digitally signed" error otherwise). It only affects this one command, not your system-wide policy. The script is short and plain-text (~200 lines) — worth a quick read in Notepad before running it, same as you would for any downloaded script.
 
