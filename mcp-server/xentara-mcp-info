@@ -13,6 +13,7 @@ set -uo pipefail
 SHARE_DIR="@SHARE_DIR@"   # filled in by install.sh
 SERVER_PHP="${SHARE_DIR}/mcp-server/server.php"
 WIN_SCRIPT_URL="https://raw.githubusercontent.com/ahmedfaizan07/Xentara-tui/main/mcp-server/setup-windows-client.ps1"
+MAC_SCRIPT_URL="https://raw.githubusercontent.com/ahmedfaizan07/Xentara-tui/main/mcp-server/setup-macos-client.sh"
 
 if [[ -t 1 ]]; then
     B=$'\033[1m'; C=$'\033[36m'; G=$'\033[32m'; Y=$'\033[33m'; RED=$'\033[31m'; R=$'\033[0m'
@@ -109,8 +110,16 @@ if [[ -n "$UNIT_FILE" ]]; then
   Set-Content .\\setup-windows-client.ps1 \$c -Encoding UTF8
   powershell -ExecutionPolicy Bypass -File .\\setup-windows-client.ps1 -ServerUrl "${URL}"
 
-  Then fully quit Claude Desktop (tray icon > Quit) and reopen it.
+  It asks you to quit Claude Desktop (tray icon > Quit) first; start it again afterwards.
   Needs Node.js on that machine; no PHP/Composer.
+EOF
+
+    section "macOS + Claude Desktop (recommended) — run in Terminal on that machine:"
+    cat << EOF
+  curl -fsSL ${MAC_SCRIPT_URL} | bash -s -- --server-url "${URL}"
+
+  It offers to quit Claude Desktop first; start it again afterwards.
+  Needs Node.js on that machine (brew install node, or nodejs.org); no PHP/Composer.
 EOF
 
     section "Any OS + Claude Desktop, manual — edit claude_desktop_config.json (needs Node.js):"
@@ -118,6 +127,8 @@ EOF
     echo "  (Windows, newer versions: %LOCALAPPDATA%\\Claude-Data\\claude_<id>\\  older: %APPDATA%\\Claude\\"
     echo "   macOS: ~/Library/Application Support/Claude/)"
     echo "  Quit Claude Desktop before editing it: it rewrites this file while running."
+    echo "  macOS: Claude Desktop doesn't see your shell's PATH (Homebrew/nvm), so \"npx\" and"
+    echo "  node usually aren't found and this entry fails to start - use the script above instead."
     mcp_servers_snippet "\"command\": \"npx\"," \
         "\"args\": [\"mcp-remote@latest\", \"${URL}\", \"--allow-http\", \"--transport\", \"http-only\"]"
 

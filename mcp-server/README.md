@@ -169,6 +169,22 @@ Already have this repo cloned instead (e.g. you have Git for Windows installed)?
 
 It relocates npm's cache/global-install directory out of `AppData` before installing anything (sidesteps the AV issue rather than reacting to it), installs `mcp-remote` pinned to a known-good version (not `@latest`), and safely merges the `xentara` entry into your existing config (backing up the original first) using the resolved absolute path — no PATH-visibility guesswork. Then just fully quit and reopen Claude Desktop.
 
+**On macOS, run `setup-macos-client.sh` instead**, in Terminal:
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/ahmedfaizan07/Xentara-tui/main/mcp-server/setup-macos-client.sh | bash -s -- --server-url "http://your-xentara-host:8090/mcp"
+```
+
+It needs Node.js (`brew install node`) and no `sudo`. It does the following:
+
+- **Installs `mcp-remote` in its own folder**, `~/.xentara-mcp`, pinned to the same version as on Windows. It doesn't touch your global npm setup or PATH.
+- **Uses absolute paths to `node` and `mcp-remote`'s script in the config.** This matters on macOS because Claude Desktop is a GUI app that doesn't get your shell's PATH. Node installed with Homebrew or nvm isn't visible to it, so a plain `"command": "npx"` entry usually fails to start there.
+- **Finds the config the same way as the Windows script.** It looks in `~/Library/Application Support/Claude-Data/claude_<id>/` and then `~/Library/Application Support/Claude/`; `--config-path` overrides the search.
+- **Offers to quit Claude Desktop** before changing the config.
+- **Merges the entry into the existing file**, keeping your other settings. It writes a `.bak` only once the existing file has parsed. If the file isn't valid JSON, it stops and changes nothing.
+
+To undo, restore the `.bak` (or remove the entry), then `rm -rf ~/.xentara-mcp`.
+
 **Manual setup**, if you'd rather not run the script. The example below is a *whole file*. Claude Desktop usually already has its own settings in this file, so don't paste the example inside them, which gives `{ {` and invalid JSON. Instead add only the `"mcpServers": { ... },` part directly after the file's first `{`, or just the `"xentara"` entry if `"mcpServers"` already exists:
 
 ```json

@@ -112,7 +112,7 @@ To try it without installing, run `php xentara-tui.php` from the checkout instea
 Choose where Claude runs:
 
 <details open>
-<summary><b>Claude Desktop on another machine (e.g. your Windows PC)</b>: the usual setup</summary>
+<summary><b>Claude Desktop on another machine (Windows or macOS)</b>: the usual setup</summary>
 
 **a) On the Xentara machine**, install with the HTTP service:
 
@@ -134,7 +134,9 @@ xentara-mcp-info
 
 Run this any time later to see them again, or save them with `xentara-mcp-info > mcp-setup.txt`.
 
-**c) On the Windows machine**, open PowerShell and paste the four commands from the *Windows + Claude Desktop* section of that output. They look like this, with your URL:
+**c) On the machine with Claude Desktop**, paste the commands from the matching section of that output. Either way, that machine needs [Node.js](https://nodejs.org/), but no PHP or Composer. They look like this, with your URL:
+
+*Windows (PowerShell):*
 
 ```powershell
 irm https://raw.githubusercontent.com/ahmedfaizan07/Xentara-tui/main/mcp-server/setup-windows-client.ps1 -OutFile setup-windows-client.ps1
@@ -143,11 +145,17 @@ Set-Content .\setup-windows-client.ps1 $c -Encoding UTF8
 powershell -ExecutionPolicy Bypass -File .\setup-windows-client.ps1 -ServerUrl "http://192.168.1.50:8090/mcp"
 ```
 
-The Windows machine needs [Node.js](https://nodejs.org/), but no PHP or Composer.
+*macOS (Terminal):*
 
-**d) Fully quit Claude Desktop** (tray icon › Quit, not just closing the window), reopen it, and ask: *"What Xentara version is running?"*
+```bash
+curl -fsSL https://raw.githubusercontent.com/ahmedfaizan07/Xentara-tui/main/mcp-server/setup-macos-client.sh | bash -s -- --server-url "http://192.168.1.50:8090/mcp"
+```
 
-If it can't connect, run `Test-NetConnection <server-ip> -Port 8090` on Windows. `TcpTestSucceeded : False` means a firewall is blocking the port; see [Troubleshooting](#mcp-server-http-client-times-out-connecting-but-the-service-is-running).
+Both scripts find Claude Desktop's config file and add the `xentara` entry, keeping your other settings and a `.bak` copy. They ask you to quit Claude Desktop first, because it rewrites that file while running.
+
+**d) Start Claude Desktop again** and ask: *"What Xentara version is running?"*
+
+If it can't connect, test the port from that machine: `Test-NetConnection <server-ip> -Port 8090` on Windows (look for `TcpTestSucceeded : True`), or `nc -zv <server-ip> 8090` on macOS. If it fails, a firewall is blocking the port; see [Troubleshooting](#mcp-server-http-client-times-out-connecting-but-the-service-is-running).
 
 </details>
 
@@ -616,6 +624,8 @@ sudo systemctl daemon-reload
 
 On the Windows machine, if you ran `setup-windows-client.ps1`, quit Claude Desktop and remove the `xentara` entry from `claude_desktop_config.json` (Claude Desktop › Settings › Extensions › Manage opens its folder; a `.bak` from before the script ran sits alongside it) and, optionally, `npm uninstall -g mcp-remote`.
 
+On a Mac, if you ran `setup-macos-client.sh`, quit Claude Desktop, remove the `xentara` entry from `claude_desktop_config.json` (or restore the `.bak` next to it), then `rm -rf ~/.xentara-mcp`.
+
 ---
 
 ## File Structure
@@ -630,6 +640,7 @@ xentara-tui/
 │   ├── http-server.php    # HTTP entrypoint (client on a different machine)
 │   ├── XentaraTools.php   # Shared tool definitions used by both entrypoints
 │   ├── setup-windows-client.ps1  # One-shot Claude Desktop (Windows) client setup for the HTTP path
+│   ├── setup-macos-client.sh     # Same, for Claude Desktop on macOS
 │   ├── xentara-mcp-info   # Prints client setup for this machine (installed on PATH by install.sh)
 │   ├── composer.json      # Requires mcp/sdk (the only Composer dependency in this repo)
 │   ├── composer.lock      # Pinned dependency versions (committed — reviewable, reproducible installs)
