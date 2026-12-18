@@ -23,7 +23,7 @@
         app does not necessarily see a PATH change made after it started).
 
 .PARAMETER ServerUrl
-    The Xentara MCP HTTP server's URL, e.g. http://your-xentara-host.local:8090/mcp
+    The Xentara MCP HTTP server's URL, e.g. http://192.168.1.50:8090/mcp
 
 .PARAMETER ServerName
     Key name for this server in claude_desktop_config.json. Default: xentara
@@ -41,13 +41,13 @@
     Settings > Extensions > Manage opens the folder that contains it.
 
 .EXAMPLE
-    .\setup-windows-client.ps1 -ServerUrl "http://your-xentara-host.local:8090/mcp"
+    .\setup-windows-client.ps1 -ServerUrl "http://192.168.1.50:8090/mcp"
 
 .EXAMPLE
     # Download just this one file (no git clone of the whole repo needed)
     # and run it in a single PowerShell session:
     irm https://raw.githubusercontent.com/ahmedfaizan07/Xentara-tui/main/mcp-server/setup-windows-client.ps1 -OutFile setup-windows-client.ps1
-    powershell -ExecutionPolicy Bypass -File .\setup-windows-client.ps1 -ServerUrl "http://your-xentara-host.local:8090/mcp"
+    powershell -ExecutionPolicy Bypass -File .\setup-windows-client.ps1 -ServerUrl "http://192.168.1.50:8090/mcp"
 #>
 param(
     [Parameter(Mandatory = $true)]

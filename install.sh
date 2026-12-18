@@ -115,6 +115,8 @@ for arg in "$@"; do
         *) fail "Unknown option: $arg" ;;
     esac
 done
+[[ "$MCP_HTTP_PORT" =~ ^[0-9]+$ ]] && (( MCP_HTTP_PORT >= 1 && MCP_HTTP_PORT <= 65535 )) \
+    || fail "--with-mcp-http=PORT needs a port number between 1 and 65535 (got: ${MCP_HTTP_PORT})"
 
 # ── Check source files exist ─────────────────────────────────────────────────
 [[ -f "$SOURCE" ]] || fail "Cannot find ${SOURCE}"
@@ -276,7 +278,7 @@ if [[ $WITH_MCP -eq 1 ]]; then
 
     info "Running composer install (this contacts packagist.org)..."
     (cd "$MCP_DEST" && "$COMPOSER_BIN" install --no-dev --no-interaction) \
-        || fail "composer install failed in ${MCP_DEST} — fix the error above, then re-run: ${RERUN_CMD}"
+        || fail "composer install failed in ${MCP_DEST}. Don't run 'composer update' or 'composer require' there, even if Composer suggests it: that installs SDK versions this server isn't written for. Instead update this checkout (git pull) and re-run: ${RERUN_CMD}"
     ok "MCP server dependencies installed"
 
     # ── Optionally run it as a persistent HTTP service (systemd) ──────────────
@@ -284,11 +286,36 @@ if [[ $WITH_MCP -eq 1 ]]; then
         echo ""
         info "Setting up the MCP server as a persistent HTTP service on port ${MCP_HTTP_PORT}..."
 
-        # IP first: it's what the printed client URL uses, and unlike <hostname>.local
-        # (mDNS, same-subnet only) it resolves from clients on other subnets too.
+        # Allow this machine's IP: it's what the printed client URL uses, and it
+        # works from any subnet. A hostname only works if your network's DNS
+        # resolves it; add one yourself via XENTARA_MCP_ALLOWED_HOSTS if it does.
         PRIMARY_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
-        DEFAULT_ALLOWED_HOSTS="${PRIMARY_IP:+${PRIMARY_IP},}$(hostname).local"
-        ALLOWED_HOSTS="${XENTARA_MCP_ALLOWED_HOSTS:-$DEFAULT_ALLOWED_HOSTS}"
+        ALLOWED_HOSTS="${XENTARA_MCP_ALLOWED_HOSTS:-$PRIMARY_IP}"
+        if [[ -z "$ALLOWED_HOSTS" ]]; then
+            warn "Could not detect this machine's IP address, so the MCP server will only accept localhost."
+            warn "Once the network is up, run xentara-mcp-info: it prints the exact command to allow this machine's IP."
+        fi
+        # These go verbatim into a systemd unit: a newline or other stray
+        # character would inject extra directives, so allow only host/IP syntax.
+        # (In a bracket expression "]" must come first and "-" last: [][...-].)
+        HOSTS_RE='^[][A-Za-z0-9.:,_-]+$'
+        [[ -z "$ALLOWED_HOSTS" || "$ALLOWED_HOSTS" =~ $HOSTS_RE ]] \
+            || fail "XENTARA_MCP_ALLOWED_HOSTS may only contain hostnames/IPs separated by commas (got: ${ALLOWED_HOSTS})"
+
+        # systemd isn't always running (e.g. WSL without systemd enabled, containers).
+        # Write the unit anyway, but don't let a missing systemctl abort the install.
+        HAVE_SYSTEMD=0
+        [[ -d /run/systemd/system ]] && command -v systemctl &>/dev/null && HAVE_SYSTEMD=1
+        MANUAL_START="XENTARA_MCP_ALLOWED_HOSTS=${ALLOWED_HOSTS} nohup ${PHP_BIN} -S 0.0.0.0:${MCP_HTTP_PORT} ${SHARE_DIR}/mcp-server/http-server.php >/dev/null 2>&1 &"
+        no_systemd_hint() {
+            warn "systemd is not running here, so the MCP server was not started as a service."
+            warn "Start it by hand (it stops when you log out or reboot):"
+            echo "        ${MANUAL_START}"
+            if grep -qi microsoft /proc/version 2>/dev/null; then
+                warn "On WSL: enable systemd by adding '[boot]' and 'systemd=true' to /etc/wsl.conf,"
+                warn "run 'wsl --shutdown' in Windows, reopen WSL and re-run: ${RERUN_CMD}"
+            fi
+        }
 
         if [[ $EUID -eq 0 ]]; then
             UNIT_PATH="/etc/systemd/system/xentara-mcp.service"
@@ -310,8 +337,11 @@ Restart=on-failure
 [Install]
 WantedBy=multi-user.target
 EOF
-            systemctl daemon-reload
-            if systemctl enable --now xentara-mcp; then
+            if [[ $HAVE_SYSTEMD -eq 0 ]]; then
+                no_systemd_hint
+            # restart, not just enable --now: on a re-run the service is already up
+            # and would keep its old port/allowed hosts until restarted.
+            elif systemctl daemon-reload && systemctl enable xentara-mcp && systemctl restart xentara-mcp; then
                 ok "Service installed and started: xentara-mcp (systemctl status xentara-mcp)"
             else
                 warn "Could not start the systemd service — check: systemctl status xentara-mcp"
@@ -334,8 +364,10 @@ Restart=on-failure
 [Install]
 WantedBy=default.target
 EOF
-            systemctl --user daemon-reload
-            if systemctl --user enable --now xentara-mcp; then
+            if [[ $HAVE_SYSTEMD -eq 0 ]] || ! systemctl --user show-environment &>/dev/null; then
+                # No systemd, or no user manager for this session (e.g. su without a login).
+                no_systemd_hint
+            elif systemctl --user daemon-reload && systemctl --user enable xentara-mcp && systemctl --user restart xentara-mcp; then
                 ok "Service installed and started: xentara-mcp (systemctl --user status xentara-mcp)"
                 if loginctl enable-linger "$(whoami)" 2>/dev/null; then
                     ok "Linger enabled — the service keeps running after you log out"

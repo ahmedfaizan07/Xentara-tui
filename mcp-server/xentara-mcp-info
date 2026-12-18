@@ -63,8 +63,8 @@ if [[ -n "$UNIT_FILE" ]]; then
     PORT="${PORT:-8090}"
     STATE="$("${SCTL[@]}" is-active xentara-mcp 2>/dev/null || true)"
 
-    # Use this machine's current IP if the server accepts it: unlike
-    # <hostname>.local (mDNS), an IP works from clients on other subnets.
+    # Use this machine's current IP if the server accepts it: an IP works from
+    # every client, while a hostname needs DNS that resolves it.
     CUR_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
     HOST=""
     if [[ -n "$CUR_IP" && ",${ALLOWED_HOSTS}," == *",${CUR_IP},"* ]]; then
@@ -77,10 +77,37 @@ if [[ -n "$UNIT_FILE" ]]; then
     HOST="${HOST:-${CUR_IP:-localhost}}"
     URL="http://${HOST}:${PORT}/mcp"
 
-    case "$STATE" in
-        active) STATE_TXT="${G}running${R}" ;;
-        "")     STATE_TXT="${Y}unknown${R} (check: ${SCTL[*]} status xentara-mcp)" ;;
-        *)      STATE_TXT="${RED}${STATE}${R} (start it: ${SCTL[*]} restart xentara-mcp)" ;;
+    if [[ "${SCTL[*]}" == "systemctl --user" ]]; then
+        LOGS_CMD="journalctl --user -u xentara-mcp -n 30 --no-pager"
+    else
+        LOGS_CMD="sudo journalctl -u xentara-mcp -n 30 --no-pager"
+    fi
+
+    # "active" only means the process is up: php -S keeps running even when
+    # http-server.php fails on every request (e.g. a broken vendor/ after a
+    # manual `composer update`). So send a real MCP initialize, with the Host
+    # header a client using URL sends, and report what comes back.
+    PROBE="$(php -r '
+        error_reporting(E_ALL & ~E_DEPRECATED);
+        $ctx = stream_context_create(["http" => [
+            "method" => "POST", "timeout" => 5, "ignore_errors" => true,
+            "header" => "Host: {$argv[2]}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\n",
+            "content" => "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{\"protocolVersion\":\"2025-06-18\",\"capabilities\":{},\"clientInfo\":{\"name\":\"xentara-mcp-info\",\"version\":\"1\"}}}",
+        ]]);
+        @file_get_contents($argv[1], false, $ctx);
+        $h = function_exists("http_get_last_response_headers") ? http_get_last_response_headers() : ($http_response_header ?? null);
+        echo ($h && preg_match("{^HTTP/\S+ (\d+)}", $h[0], $m)) ? $m[1] : "none";
+    ' "http://127.0.0.1:${PORT}/mcp" "${HOST}:${PORT}" 2>/dev/null || echo none)"
+
+    case "$STATE:$PROBE" in
+        active:200) STATE_TXT="${G}running, answering MCP requests${R}" ;;
+        active:403) STATE_TXT="${RED}running, but rejects ${HOST} (HTTP 403)${R}: add it to XENTARA_MCP_ALLOWED_HOSTS"$'\n'"                 (${SCTL[*]} edit xentara-mcp), then ${SCTL[*]} restart xentara-mcp" ;;
+        active:none) STATE_TXT="${RED}running, but not answering on port ${PORT}${R} (logs: ${LOGS_CMD})" ;;
+        active:*)   STATE_TXT="${RED}running, but every request fails (HTTP ${PROBE})${R}"$'\n'"                 Logs: ${LOGS_CMD}"$'\n'"                 Usually a broken install: re-run ./install.sh --with-mcp-http from an up-to-date checkout." ;;
+        :200)       STATE_TXT="${G}answering MCP requests${R} (started by hand, not by systemd)" ;;
+        :none)      STATE_TXT="${Y}not running${R} (systemd is not available here: start it by hand, as install.sh printed)" ;;
+        :*)         STATE_TXT="${Y}unknown${R} (check: ${SCTL[*]} status xentara-mcp)" ;;
+        *)          STATE_TXT="${RED}${STATE}${R} (start it: ${SCTL[*]} restart xentara-mcp; logs: ${LOGS_CMD})" ;;
     esac
 
     echo ""
@@ -130,7 +157,7 @@ EOF
     echo "  macOS: Claude Desktop doesn't see your shell's PATH (Homebrew/nvm), so \"npx\" and"
     echo "  node usually aren't found and this entry fails to start - use the script above instead."
     mcp_servers_snippet "\"command\": \"npx\"," \
-        "\"args\": [\"mcp-remote@latest\", \"${URL}\", \"--allow-http\", \"--transport\", \"http-only\"]"
+        "\"args\": [\"mcp-remote@0.8.6\", \"${URL}\", \"--allow-http\", \"--transport\", \"http-only\"]"
 
     section "Claude Code on another machine (no bridge needed):"
     echo "  claude mcp add --transport http xentara ${URL}"

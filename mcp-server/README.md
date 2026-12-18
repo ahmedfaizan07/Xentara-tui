@@ -63,7 +63,7 @@ XENTARA_MCP_ALLOWED_HOSTS=<this-machine's-hostname-or-IP> \
 
 `../install.sh --with-mcp-http` does this for you as a systemd (user or system) service that survives reboots — see the main README. If setting it up by hand, keep it running with `nohup`/a systemd unit/screen/tmux rather than a foreground terminal.
 
-**`XENTARA_MCP_ALLOWED_HOSTS` is required beyond localhost.** The SDK's DNS-rebinding protection rejects any request whose `Host` header isn't on this list (default: localhost only), and a request relayed from another machine carries *this* server's own hostname/IP in that header, not `localhost`. Comma-separated if you need more than one (e.g. a `.local` mDNS name and a raw IP).
+**`XENTARA_MCP_ALLOWED_HOSTS` is required beyond localhost.** The SDK's DNS-rebinding protection rejects any request whose `Host` header isn't on this list (default: localhost only), and a request relayed from another machine carries *this* server's own hostname/IP in that header, not `localhost`. Comma-separated if you need more than one (e.g. an IP and a hostname your DNS resolves).
 
 Firewall: make sure the chosen port is reachable from the client machine (e.g. `sudo ufw allow 8090/tcp`, or `sudo firewall-cmd --permanent --add-port=8090/tcp && sudo firewall-cmd --reload` with firewalld). If it times out, see [Troubleshooting](../README.md#mcp-server-http-client-times-out-connecting-but-the-service-is-running).
 
@@ -154,10 +154,10 @@ On the Windows machine, in PowerShell — no `git clone` needed, this pulls just
 
 ```powershell
 irm https://raw.githubusercontent.com/ahmedfaizan07/Xentara-tui/main/mcp-server/setup-windows-client.ps1 -OutFile setup-windows-client.ps1
-powershell -ExecutionPolicy Bypass -File .\setup-windows-client.ps1 -ServerUrl "http://your-xentara-host.local:8090/mcp"
+powershell -ExecutionPolicy Bypass -File .\setup-windows-client.ps1 -ServerUrl "http://<server-ip>:8090/mcp"
 ```
 
-Replace `your-xentara-host.local` with wherever `http-server.php` is actually running (the hostname or IP you set in `XENTARA_MCP_ALLOWED_HOSTS`). Prefer the IP: `.local` names only resolve on the same subnet.
+Replace `<server-ip>` with the IP address of the machine running `http-server.php` (it must be in `XENTARA_MCP_ALLOWED_HOSTS`; `install.sh --with-mcp-http` adds it for you).
 
 **Easiest:** run `xentara-mcp-info` on the server (installed by `install.sh --with-mcp-http`). It prints these commands with the right URL already filled in, read from the running service, plus the manual config, the Claude Code command and connection checks.
 
@@ -204,8 +204,108 @@ Pin the version instead of `@latest` once you know a good one works for you (`np
 
 These generally use the same `mcpServers: { "xentara": { "command": "php", "args": [...], "env": {...} } }` shape in their own config file — check that client's MCP documentation for the exact file location and key name, but the `command`/`args`/`env` values above are portable across all of them.
 
-### ChatGPT / other remote-capable clients
+### ChatGPT, via OpenAI's Secure MCP Tunnel
 
-ChatGPT's MCP connectors only accept **remote** servers over HTTPS. `http-server.php` is a real HTTP MCP server now, but it's plain HTTP, LAN-scoped, and has no authentication of its own beyond the `Host`-header allowlist — it's built for "a trusted machine on your own network," not "reachable from the public internet."
+ChatGPT can't reach a server on your LAN directly. OpenAI's **Secure MCP Tunnel** bridges that gap without opening any inbound port: a small program, `tunnel-client`, runs inside your network, connects **out** to OpenAI over HTTPS, and forwards ChatGPT's MCP requests to `http-server.php`.
 
-Making it reachable from ChatGPT would mean exposing it (directly, or via a tunnel like ngrok, which also requires bridging plain HTTP to HTTPS) past your firewall to anyone who finds the URL — including `xentara_write`, if enabled. **We don't recommend this without adding real authentication first** (e.g. a PSR-15 middleware checking a bearer token, passed to `StreamableHttpTransport`'s `middleware` array in `http-server.php`) and terminating real TLS in front of it. Treat "reachable from ChatGPT" as a bigger step than "reachable from Claude Desktop on the LAN," not an equivalent one.
+Official docs: [Secure MCP Tunnels guide](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels) · [tunnel-client on GitHub](https://github.com/openai/tunnel-client) ([onboarding](https://github.com/openai/tunnel-client/blob/master/docs/onboarding.md), [configuration](https://github.com/openai/tunnel-client/blob/master/docs/configuration.md), [systemd deployment](https://github.com/openai/tunnel-client/blob/master/docs/deployment/systemd-vm.md)). Follow those if anything below has changed; this section was checked against tunnel-client **v0.0.23**.
+
+**Read this first: security.** `http-server.php` has no authentication of its own. Through the tunnel, anyone who can use the ChatGPT connector can call every tool it exposes, and text stored in Xentara (element names, string values) reaches the model unfiltered. So:
+
+- Keep **`XENTARA_MCP_ALLOW_WRITE=0`** (the default) for a server ChatGPT uses. ChatGPT asks for confirmation before write tools, but a read-only server can't change anything at all.
+- Choose **who can use the connector** deliberately in ChatGPT; that's your access control. (Which users of a workspace can see it depends on your ChatGPT workspace settings; check them.)
+- The tunnel doesn't add authentication between ChatGPT and this server. ChatGPT offers OAuth or "No authentication" for the connector; this server supports only the latter.
+
+**What you need:**
+
+- An OpenAI Platform organization with access to **Tunnels**, linked to the ChatGPT workspace that will use it.
+- The MCP HTTP service running: `./install.sh --with-mcp-http`, then `xentara-mcp-info` shows the server URL (e.g. `http://192.168.1.50:8090/mcp`) and should say *"answering MCP requests"*.
+- A Linux machine for `tunnel-client` that can reach that URL and make outbound HTTPS connections to `api.openai.com:443`. The Xentara machine itself is fine.
+
+**1. Create the tunnel and a key** (in the browser)
+
+1. At [platform.openai.com/settings/organization/tunnels](https://platform.openai.com/settings/organization/tunnels), create a tunnel, associate it with your ChatGPT workspace, and copy its id (`tunnel_…`).
+2. Create an API key (`sk-…`) at [platform.openai.com/settings/organization/api-keys](https://platform.openai.com/settings/organization/api-keys) whose permissions include **Tunnels: Read + Use**. Use a normal key for this, not an admin key: it stays on the server.
+
+**2. Install `tunnel-client`** (on the Linux machine)
+
+Download the plain client build for your CPU from [the releases page](https://github.com/openai/tunnel-client/releases/latest) together with `SHA256SUMS.txt`, check it, and install it. For v0.0.23 on a 64-bit Intel/AMD machine (use `linux-arm64` on ARM, e.g. a Raspberry Pi):
+
+```bash
+v=v0.0.23; zip=tunnel-client-$v-linux-amd64.zip
+curl -fLO https://github.com/openai/tunnel-client/releases/download/$v/$zip
+curl -fLO https://github.com/openai/tunnel-client/releases/download/$v/SHA256SUMS.txt
+sha256sum -c SHA256SUMS.txt --ignore-missing      # must print: <zip>: OK
+mkdir tunnel-client-$v && unzip -q $zip -d tunnel-client-$v
+sudo install -m 0755 "$(find tunnel-client-$v -type f -name tunnel-client | head -1)" /usr/local/bin/tunnel-client
+tunnel-client --version
+```
+
+The releases page also has `runtime` and `runtime-cloudflared` builds; you don't need those to forward to an HTTP MCP server. For signature checks with `gh attestation verify`, see [Validate a downloaded release](https://github.com/openai/tunnel-client#validate-a-downloaded-release).
+
+**3. Create a profile pointing at the MCP server**
+
+Use the server URL from `xentara-mcp-info` exactly. Its host (the IP) is already on the server's allowed-hosts list, and the tunnel sends it as the `Host` header.
+
+```bash
+tunnel-client init --sample sample_mcp_remote_no_auth --profile xentara-http \
+  --tunnel-id tunnel_PASTE_YOUR_ID --mcp-server-url http://192.168.1.50:8090/mcp
+```
+
+This writes `~/.config/tunnel-client/xentara-http.yaml`. The profile reads the key from the `CONTROL_PLANE_API_KEY` environment variable, so put the key in a file only you can read:
+
+```bash
+install -m 600 /dev/null ~/.config/tunnel-client/xentara.env
+echo 'CONTROL_PLANE_API_KEY=sk-PASTE_YOUR_KEY' > ~/.config/tunnel-client/xentara.env
+```
+
+Check everything, then try it in the foreground:
+
+```bash
+set -a; . ~/.config/tunnel-client/xentara.env; set +a
+tunnel-client doctor --profile xentara-http --explain    # fix anything it reports
+tunnel-client run --profile xentara-http                 # Ctrl+C once step 5 works
+```
+
+**4. Run it as a service** (starts at boot, restarts if it exits)
+
+Create `/etc/systemd/system/tunnel-client-xentara.service`, replacing `YOUR_USER` with the account that owns `~/.config/tunnel-client`:
+
+```ini
+[Unit]
+Description=OpenAI tunnel client for the Xentara MCP server
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=YOUR_USER
+EnvironmentFile=/home/YOUR_USER/.config/tunnel-client/xentara.env
+ExecStart=/usr/local/bin/tunnel-client run --profile xentara-http
+Restart=always
+RestartSec=2
+
+[Install]
+WantedBy=multi-user.target
+```
+
+```bash
+sudo systemctl daemon-reload
+sudo systemctl enable --now tunnel-client-xentara
+curl -fsS http://127.0.0.1:8080/readyz && echo ready      # the tunnel's health check
+```
+
+`Restart=always` restarts the client only if it exits. If `/readyz` fails while it keeps running, check `journalctl -u tunnel-client-xentara`.
+
+**5. Add the connector in ChatGPT**
+
+While the tunnel is running: in ChatGPT, open [chatgpt.com/plugins](https://chatgpt.com/plugins) → **+** → **Add custom MCP server**, choose Connection **Tunnel** and your tunnel, Authentication **No authentication**, accept the warning, and create it. Then ask: *"What Xentara version is running?"*
+
+**If it doesn't work:**
+
+- `tunnel-client doctor --profile xentara-http --explain` explains most problems.
+- `/readyz` says **`oauth discovery failed`**: the MCP server is from before this guide existed and answers the tunnel's OAuth probes (`/.well-known/…`) with `405` instead of `404`. Update the checkout and re-run `./install.sh --with-mcp-http`.
+- On the MCP server, `xentara-mcp-info` must say *"answering MCP requests"*. If it says *"rejects … (HTTP 403)"*, the host in the tunnel's `--mcp-server-url` isn't on the allowed-hosts list: use the URL `xentara-mcp-info` prints, or add that host as it describes.
+- Run `curl http://192.168.1.50:8090/mcp` (your URL) from the tunnel machine. Any HTTP answer means the network path works; a timeout means a firewall is in the way.
+
+Not covered here, because the docs leave it to your OpenAI account setup: which ChatGPT plans include tunnels, and workspace-level permissions or Lockdown settings that may restrict custom connectors.

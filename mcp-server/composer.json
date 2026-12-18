@@ -4,9 +4,14 @@
     "type": "project",
     "require": {
         "php": "^8.1",
-        "mcp/sdk": "^0.8.1",
+        "mcp/sdk": "^0.9.0",
         "nyholm/psr7": "^1.8",
         "laminas/laminas-httphandlerrunner": "^2.13"
+    },
+    "config": {
+        "platform": {
+            "php": "8.1.0"
+        }
     },
     "license": "GPL-3.0-only"
 }

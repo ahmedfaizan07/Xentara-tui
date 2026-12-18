@@ -41,6 +41,18 @@ use Mcp\Server\Transport\Http\Middleware\CorsMiddleware;
 use Mcp\Server\Transport\Http\Middleware\DnsRebindingProtectionMiddleware;
 use Mcp\Server\Transport\StreamableHttpTransport;
 
+// php -S routes every path to this script. Serve MCP only on /mcp (and / for
+// older client configs) and answer 404 elsewhere: OAuth discovery probes, e.g.
+// from OpenAI's tunnel-client, request /.well-known/oauth-* and treat anything
+// but 404 as "OAuth discovery failed", which keeps the tunnel from becoming ready.
+$requestPath = rtrim((string) parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH), '/');
+if ($requestPath !== '' && $requestPath !== '/mcp') {
+    http_response_code(404);
+    header('Content-Type: application/json');
+    echo '{"error":"not_found"}';
+    exit;
+}
+
 [$host, $port, $user, $pass] = resolveXentaraCredentials();
 if ($pass === null || $pass === '') {
     http_response_code(500);
@@ -61,13 +73,43 @@ $allowedHosts = array_values(array_filter(array_map(
     explode(',', getenv('XENTARA_MCP_ALLOWED_HOSTS') ?: 'localhost,127.0.0.1,[::1]')
 )));
 
+// HTTP has no single long-lived process/pipe like stdio does — PHP's built-in
+// server runs a fresh process per request, so session state (post-handshake
+// capabilities, protocol version) is persisted to disk between requests instead.
+// One directory per OS user: a shared one created by another user (e.g. a
+// system-wide root service vs. a per-user one) isn't writable, and the SDK then
+// fails every request with HTTP 500.
+$uid = function_exists('posix_geteuid') ? posix_geteuid() : null;
+$sessionDir = sys_get_temp_dir() . '/xentara-mcp-sessions-' . ($uid ?? (getenv('USER') ?: 'default'));
+// /tmp is shared: another local user could pre-create this directory, open to
+// everyone, and then read or plant session files. The SDK accepts any writable
+// directory, so create it owner-only ourselves and refuse a symlink or a
+// directory we don't own; one we own but left open gets tightened to 0700.
+@mkdir($sessionDir, 0700);
+clearstatcache(true, $sessionDir);
+$sessionProblem = match (true) {
+    is_link($sessionDir) || !is_dir($sessionDir) => 'is not a directory',
+    $uid !== null && fileowner($sessionDir) !== $uid => 'is owned by another user',
+    (fileperms($sessionDir) & 0077) !== 0 && !@chmod($sessionDir, 0700) => 'is accessible to other users',
+    default => null,
+};
+try {
+    if ($sessionProblem !== null) {
+        throw new \RuntimeException("it {$sessionProblem}");
+    }
+    $sessionStore = new FileSessionStore($sessionDir);
+} catch (\Throwable $e) {
+    error_log("xentara-mcp: refusing session directory {$sessionDir}: {$e->getMessage()}");
+    http_response_code(500);
+    header('Content-Type: text/plain');
+    echo "xentara-mcp: session directory {$sessionDir} can't be used safely; see the server log.\n";
+    exit;
+}
+
 $builder = Server::builder()
     ->setServerInfo('xentara-tui-mcp', '1.0.0')
     ->setInstructions(xentaraInstructions($allowWrite))
-    // HTTP has no single long-lived process/pipe like stdio does — PHP's built-in
-    // server runs a fresh process per request, so session state (post-handshake
-    // capabilities, protocol version) is persisted to disk between requests instead.
-    ->setSession(new FileSessionStore(sys_get_temp_dir() . '/xentara-mcp-sessions'));
+    ->setSession($sessionStore);
 registerXentaraTools($builder, $tools, $allowWrite);
 
 $request = (new Psr17Factory())->createServerRequestFromGlobals();

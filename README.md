@@ -181,6 +181,15 @@ claude mcp add --transport http xentara http://<server-ip>:8090/mcp
 
 </details>
 
+<details>
+<summary><b>ChatGPT</b> (through OpenAI's Secure MCP Tunnel)</summary>
+
+Do step **a)** above, then follow [ChatGPT, via OpenAI's Secure MCP Tunnel](mcp-server/README.md#chatgpt-via-openais-secure-mcp-tunnel). In short: create a tunnel and a key on platform.openai.com, run OpenAI's `tunnel-client` on your network pointed at the URL from `xentara-mcp-info`, and add the connector in ChatGPT with Connection **Tunnel**. No inbound port is opened.
+
+This server has no login of its own, so anyone who can use the ChatGPT connector can use its tools. Keep it read-only (the default).
+
+</details>
+
 The MCP server signs in to Xentara with the TUI's saved credentials, so run `xentara-tui` once on the Xentara machine first. It is **read-only** by default; see [MCP Server](#mcp-server-ai-integration) to enable writes.
 
 
@@ -390,6 +399,12 @@ Every client's config, including macOS and manual setups, is in [mcp-server/READ
 
 Neither transport authenticates callers. Over stdio, whoever can launch the process (i.e. whoever controls the MCP host's config) gets every tool it exposes. Over HTTP, whoever can reach the port does — the only check is that the request's `Host` header is on an explicit allowlist (`XENTARA_MCP_ALLOWED_HOSTS`), which stops DNS-rebinding attacks, not unauthorized *users* on that same network. Either way, one fixed Xentara identity is used for the server's lifetime, there's no per-caller or per-session distinction, and `XENTARA_MCP_ALLOW_WRITE` is an all-or-nothing switch for the whole model tree, not a per-element permission. This is intended for a single trusted operator on a private network, not multi-tenant or internet-facing use. See [mcp-server/README.md](mcp-server/README.md) for more detail.
 
+With the [ChatGPT tunnel](mcp-server/README.md#chatgpt-via-openais-secure-mcp-tunnel), the set of people who can call the tools also includes everyone who can use that ChatGPT connector, and text stored in Xentara (element names, string values) reaches the model unfiltered. Keep `XENTARA_MCP_ALLOW_WRITE=0` for a server ChatGPT can reach.
+
+Other known limits, not yet addressed:
+- **Unverified Xentara certificate:** the connection to Xentara doesn't check its TLS certificate (Xentara often uses a self-signed one). Someone who can intercept traffic between the MCP/TUI machine and a *remote* Xentara could read the credentials. Keep that path on a trusted network, or run the MCP server on the Xentara machine itself.
+- **No rate limiting:** the HTTP server handles one request at a time and every tool call opens a fresh Xentara login, so a flood of requests can slow it down for everyone.
+
 ---
 
 ## How It Works
@@ -519,7 +534,7 @@ The MCP server never prompts interactively (stdin is the JSON-RPC channel) — i
 
 ### MCP Server (HTTP): `403 Forbidden: Invalid Host header`
 
-The DNS-rebinding protection only accepts requests whose `Host` header is on `XENTARA_MCP_ALLOWED_HOSTS` (default: localhost only). The host in the client's URL must be on that list. `install.sh --with-mcp-http` adds this machine's IP and `<hostname>.local` automatically. If the IP changed since, `xentara-mcp-info` warns you and prints the exact `systemctl edit` fix.
+The DNS-rebinding protection only accepts requests whose `Host` header is on `XENTARA_MCP_ALLOWED_HOSTS` (default: localhost only). The host in the client's URL must be on that list. `install.sh --with-mcp-http` adds this machine's IP automatically. If the IP changed since, `xentara-mcp-info` warns you and prints the exact `systemctl edit` fix.
 
 ### MCP Server (HTTP): client times out connecting, but the service is running
 
@@ -530,7 +545,7 @@ Resolve-DnsName <server-name>                      # does the name resolve, and 
 Test-NetConnection <server-ip> -Port 8090          # TcpTestSucceeded must be True
 ```
 
-- **The name doesn't resolve, or resolves to the wrong IP.** `<hostname>.local` names rely on mDNS, which usually doesn't work across subnets. Use the server's IP in the URL instead (`xentara-mcp-info` already prefers it), and re-run the Windows setup script with that URL.
+- **The URL uses a hostname that doesn't resolve, or resolves to the wrong IP.** Nothing here registers the server's name in DNS, so use the server's IP in the URL instead (`xentara-mcp-info` already prints it), and re-run the Windows setup script with that URL.
 - **It fails even by IP: a firewall.** On the server, check which firewall is active and open the port, ideally only for your LAN subnet, since this server has no authentication beyond the host check:
   ```bash
   sudo ufw allow from 192.168.1.0/24 to any port 8090 proto tcp            # ufw (Ubuntu)
@@ -554,6 +569,27 @@ The commands from `xentara-mcp-info` already include these two lines.
 ### MCP install: `The zip extension and unzip/7z commands are both missing`
 
 Composer can't unpack its downloads. Current versions of `install.sh` install `unzip` for you; with an older checkout, run `sudo apt install unzip` (or your distro's equivalent) and re-run `./install.sh --with-mcp-http`.
+
+### MCP install: `lock file does not contain a compatible set of packages` / `affected by security advisories ("PKSA-…")`
+
+Older checkouts pinned `mcp/sdk` 0.8.1 in a lock file that only installed on PHP 8.4+. On PHP 8.1–8.3, Composer then suggests `composer update`, which current Composer refuses because 0.8.x has a security advisory. **Don't follow Composer's suggestion** (`composer update`, `composer require mcp/sdk`): that pulls `mcp/sdk` 0.10, which this server isn't written for. The service then starts, but every request fails with HTTP 500 and Claude Desktop can't connect.
+
+Instead, update the checkout and re-run the installer. Current versions pin `mcp/sdk` 0.9 in a lock that installs on PHP 8.1–8.5:
+
+```bash
+cd xentara-tui && git pull
+./install.sh --with-mcp-http
+xentara-mcp-info        # "Service: running, answering MCP requests" means it works
+```
+
+The advisory itself concerns the SDK's OAuth middleware, which this server doesn't use.
+
+### MCP Server (HTTP): service is running, but Claude Desktop can't connect (HTTP 500)
+
+Run `xentara-mcp-info` on the server. If it says *"running, but every request fails (HTTP 500)"*, the server's code fails on each request even though the service is up. Check the log it prints (`journalctl --user -u xentara-mcp -n 30`):
+
+- `Class "Mcp\Server" not found`: the wrong `mcp/sdk` version is installed, usually after a manual `composer update`. Re-run the installer as in the entry above.
+- `Session directory … is not writable`: the session folder belongs to another user. Current versions use one folder per user (`/tmp/xentara-mcp-sessions-<uid>`); update and re-run the installer.
 
 ### MCP Server: Claude Desktop/Code only shows some tools (e.g. no `xentara_write` after enabling it)
 
@@ -590,17 +626,29 @@ journalctl --user -u xentara-mcp -f
 
 ## Uninstall
 
+Works for any version, old or new. Files that don't exist on your machine are skipped silently.
+
 ```bash
-# Remove the launcher and installed files (includes the MCP server, if installed)
-rm ~/.local/bin/xentara-tui ~/.local/bin/xentara-mcp-info
+# 1. The installed command and files (includes the MCP server, if installed)
+rm -f  ~/.local/bin/xentara-tui ~/.local/bin/xentara-mcp-info
 rm -rf ~/.local/share/xentara-tui
-# or if installed system-wide:
-sudo rm /usr/local/bin/xentara-tui /usr/local/bin/xentara-mcp-info
+# Only if you installed system-wide (sudo ./install.sh):
+sudo rm -f  /usr/local/bin/xentara-tui /usr/local/bin/xentara-mcp-info
 sudo rm -rf /usr/local/share/xentara-tui
 
-# Remove saved config
+# 2. The PATH line the installer added to ~/.bashrc
+sed -i '/# Added by xentara-tui installer/,+1d' ~/.bashrc
+
+# 3. The downloaded repository folder (adjust the path if you cloned it elsewhere)
+rm -rf ~/xentara-tui
+
+# 4. Saved login (skip this to keep it for a reinstall)
 rm -rf ~/.config/xentara-tui
 ```
+
+To check, open a new terminal and run `which xentara-tui`. It should print nothing; if it prints a path, delete that file too.
+
+If you also used Composer only for this, `rm -f ~/.local/bin/composer` removes the copy the installer downloaded.
 
 If you registered the MCP server with Claude Code, also remove that registration — deleting the files above without this leaves Claude Code trying to launch a `server.php` that no longer exists:
 
